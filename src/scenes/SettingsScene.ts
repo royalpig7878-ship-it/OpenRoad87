@@ -305,10 +305,12 @@ export class SettingsScene extends Phaser.Scene {
       if (row.value) {
         const v = row.value();
         const adjustable = !!row.adjust;
-        this.text(760, y + 4, adjustable ? `<  ${v}  >` : v, 16, sel ? Colors.cyan : Colors.grey).setOrigin(1, 0);
+        const valueText = this.text(760, y + 4, adjustable ? `<  ${v}  >` : v, 16, sel ? Colors.cyan : Colors.grey).setOrigin(1, 0);
         if (adjustable) {
+          // Left of the value's middle goes down, right of it goes up, so each arrow is inside its own half.
+          const mid = 760 - valueText.width / 2, from = Math.min(560, 750 - valueText.width);
           for (const dir of [-1, 1] as const) {
-            const hit = this.add.rectangle(dir < 0 ? 560 : 700, y, 80, ROW_H - 3, 0x000000, 0.01).setOrigin(0, 0);
+            const hit = this.add.rectangle(dir < 0 ? from : mid, y, dir < 0 ? mid - from : 780 - mid, ROW_H - 3, 0x000000, 0.01).setOrigin(0, 0);
             hit.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
               this.cursor = i;
               row.adjust!(dir);

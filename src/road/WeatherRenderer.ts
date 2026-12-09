@@ -7,7 +7,7 @@ export interface Weather {
   fog: number;
 }
 
-/** The weather that goes with a time of day (only storms bring rain and thick haze for now). */
+/** The weather that always goes with a time of day (the developer storm setting); see DynamicWeather for the rest. */
 export function weatherForTime(time: string): Weather {
   return time === 'storm' ? { rain: 1, fog: 0.45 } : { rain: 0, fog: 0 };
 }
@@ -66,7 +66,7 @@ export class WeatherRenderer {
     this.fogImg.setAlpha(this.fogLevel * 0.9);
 
     // Lightning during heavy rain: a bolt on the horizon plus a brief white flash.
-    if (this.rainLevel > 0.5 && !this.lite) {
+    if (this.rainLevel > 0.8 && !this.lite) {
       this.nextStrike -= dt;
       if (this.nextStrike <= 0) {
         this.nextStrike = 4 + Math.random() * 8;

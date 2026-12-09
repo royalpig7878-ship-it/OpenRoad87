@@ -6,7 +6,7 @@ export type SfxName =
   | 'shift' | 'turboBlow' | 'crash' | 'scrape' | 'nearMiss' | 'passBy' | 'sputter' | 'tick'
   | 'uiMove' | 'uiSelect' | 'uiBack' | 'uiError' | 'cash'
   | 'countBeep' | 'go' | 'checkpoint' | 'fanfare' | 'busted' | 'escaped' | 'rankUp'
-  | 'steam' | 'blowup';
+  | 'steam' | 'blowup' | 'wiper';
 
 export interface SfxOpts {
   /** 0..1 strength (impact speed, etc.) */
@@ -64,6 +64,10 @@ export function playSfx(ctx: BaseAudioContext, dest: AudioNode, name: SfxName, o
     }
     case 'sputter': // engine dying: a few stuttering coughs
       for (let i = 0; i < 4; i++) tone(ctx, dest, { type: 'sawtooth', freq: 70 - i * 6, t: t + i * 0.12, dur: 0.09, gain: 0.35, lowpass: 300 });
+      break;
+    case 'wiper': // rubber across wet glass: out, then back
+      noiseHit(ctx, dest, { t, dur: 0.34, gain: 0.09, filter: 'bandpass', freq: 520, freqEnd: 900, q: 1.2, attack: 0.1 });
+      noiseHit(ctx, dest, { t: t + 0.42, dur: 0.32, gain: 0.07, filter: 'bandpass', freq: 820, freqEnd: 460, q: 1.2, attack: 0.1 });
       break;
     case 'steam': // radiator boiling over: a long hiss
       noiseHit(ctx, dest, { t, dur: 1.4, gain: 0.28, filter: 'highpass', freq: 3200, freqEnd: 2000 });

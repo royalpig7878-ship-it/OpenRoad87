@@ -40,13 +40,16 @@ export interface TrafficDifficulty {
   speedMult: number;
   /** Chance per second that a free car makes a spontaneous lane change. */
   laneChangeChance: number;
+  /** Seconds cars may drive side by side blocking every lane ahead of the player before one makes a gap. */
+  wallSeconds: number;
 }
 
 export const DIFFICULTY = {
-  easy: { density: 0.55, speedMult: 0.9, laneChangeChance: 0.01 },
-  normal: { density: 1.0, speedMult: 1.0, laneChangeChance: 0.04 },
-  hard: { density: 1.5, speedMult: 1.1, laneChangeChance: 0.09 },
-  extreme: { density: 2.0, speedMult: 1.2, laneChangeChance: 0.16 },
+  easy: { density: 0.55, speedMult: 0.9, laneChangeChance: 0.01, wallSeconds: 0.4 },
+  normal: { density: 1.0, speedMult: 1.0, laneChangeChance: 0.04, wallSeconds: 0.8 },
+  // Busier levels are not faster: quicker traffic is easier to pass, which made extreme no harder than hard.
+  hard: { density: 1.5, speedMult: 1.0, laneChangeChance: 0.09, wallSeconds: 1.5 },
+  extreme: { density: 2.0, speedMult: 0.95, laneChangeChance: 0.16, wallSeconds: 2.5 },
 } satisfies Record<string, TrafficDifficulty>;
 
 export type DifficultyName = keyof typeof DIFFICULTY;
@@ -63,5 +66,6 @@ export function difficultyForLevel(level: number): TrafficDifficulty {
     density: mix(order[i].density, order[j].density),
     speedMult: mix(order[i].speedMult, order[j].speedMult),
     laneChangeChance: mix(order[i].laneChangeChance, order[j].laneChangeChance),
+    wallSeconds: mix(order[i].wallSeconds, order[j].wallSeconds),
   };
 }

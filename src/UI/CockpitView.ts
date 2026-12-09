@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { BRAKE_FADE, DrivingState, REFERENCE_SPEED_KPH } from '../systems/DrivingModel';
 import { VehicleSpec } from '../vehicles/VehicleSpec';
+import { lerpColor } from '../road/RoadPalettes';
 import { RoadPalette } from '../road/RoadTypes';
 import { SWEEP, fuelAngle, rpmAngle, smooth, speedoAngle, tempAngle, warningStates, wheelDegrees } from './gaugeMath';
 import { RearCar, RearMirror } from './RearMirror';
@@ -108,6 +109,8 @@ export interface CockpitFrame {
   manual: boolean;
   palette: RoadPalette;
   timeOfDay: string;
+  /** How overcast it is, 0..1. */
+  gloom?: number;
   position: number;
   curveBehind: number;
   rearCars: RearCar[];
@@ -311,7 +314,7 @@ export class CockpitView {
       playerX: s.playerX,
       curveBehind: f.curveBehind,
       palette: f.palette,
-      skyTop: SKY_TOP[f.timeOfDay] ?? SKY_TOP.day,
+      skyTop: lerpColor(SKY_TOP[f.timeOfDay] ?? SKY_TOP.day, SKY_TOP.storm, f.timeOfDay === 'night' ? 0 : f.gloom ?? 0),
       time: this.time,
       cars: f.rearCars,
     });

@@ -83,6 +83,12 @@ const STEER_YAW = 0.12;
 const HEADING_SETTLE = 2.5;
 const MAX_HEADING = 0.06;
 
+// ---- Wet road (share lost in the heaviest rain) ----
+const WET_GRIP = 0.12;
+const WET_BRAKES = 0.18;
+/** The car takes longer to straighten up after a lane change, so it slides a little. */
+const WET_SETTLE = 0.3;
+
 // ---- Mechanical wear ----
 /** Normal running temperature (where the gauge needle sits at a cruise). */
 export const ENGINE_NORMAL_TEMP = 0.45;
@@ -132,6 +138,8 @@ export class DrivingModel {
   private strain = 0;
   /** Seconds of nitro boost left (from a boost pickup). */
   boostTime = 0;
+  /** How wet the road is, 0 (dry) to 1 (storm). */
+  wet = 0;
   state: DrivingState;
 
   constructor(private spec: VehicleSpec, private edges: RoadEdges, private trackLength: number, startFuel = spec.fuelCapacity, startDamage = 0) {
@@ -262,7 +270,8 @@ export class DrivingModel {
     if (s.engineBlown) s.rpm = 0;
 
     s.surface = this.surfaceAt(s.playerX);
-    const grip = s.surface === 'road' ? 1 : s.surface === 'shoulder' ? 0.88 : 0.55;
+    const wet = clamp(this.wet, 0, 1);
+    const grip = (s.surface === 'road' ? 1 : s.surface === 'shoulder' ? 0.88 : 0.55) * (1 - WET_GRIP * wet);
 
     // ---- Longitudinal: engine, drag, braking, surface resistance ----
     const rpmNorm = this.transmission.rpmNorm(s.speedKph, s.throttle);
@@ -273,7 +282,7 @@ export class DrivingModel {
     const drag = 1.2 + 0.00003 * s.speedKph * s.speedKph;
     const engineBrake = s.throttle < 0.05 && s.speedKph > 0 ? 4 + 8 * clamp(rpmNorm, 0, 1) : 0;
     const fade = 1 - 0.5 * clamp((s.brakeTemp - BRAKE_FADE) / (1 - BRAKE_FADE), 0, 1);
-    const braking = spec.braking * s.brake * (0.8 + 0.2 * grip) * fade;
+    const braking = spec.braking * s.brake * (0.8 + 0.2 * grip) * fade * (1 - WET_BRAKES * wet);
     let resistance = 0;
     if (s.surface === 'shoulder') resistance = 5 + s.speedKph * 0.03;
     else if (s.surface === 'grass') resistance = 18 + s.speedKph * 0.22;
@@ -300,7 +309,7 @@ export class DrivingModel {
     const roadTurn = BEND_TURN * road.curve * mps;                     // how fast the road turns away under the car
     // A badly damaged car pulls to one side.
     const pull = s.damage > 40 ? ((s.damage - 40) / 60) * 0.006 * speedRef : 0;
-    const straighten = HEADING_SETTLE * Math.max(0, 1 - Math.abs(road.curve));
+    const straighten = HEADING_SETTLE * (1 - WET_SETTLE * wet) * Math.max(0, 1 - Math.abs(road.curve));
     s.heading += (s.steerAngle * yawPerSteer - roadTurn + pull) * dt;
     s.heading -= s.heading * Math.min(1, straighten * dt);
     s.heading = clamp(s.heading, -MAX_HEADING, MAX_HEADING);

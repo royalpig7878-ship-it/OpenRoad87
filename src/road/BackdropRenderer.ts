@@ -69,15 +69,18 @@ export class BackdropBlender {
   }
 
   /** `a` is drawn fully; `b` fades in over it with weight `t` (0 = not at all). */
-  update(a: { env: Environment; time: TimeOfDay }, b: { env: Environment; time: TimeOfDay }, t: number, curveShift: number, jolt: number, yawPx = 0): void {
+  update(a: { env: Environment; time: TimeOfDay }, b: { env: Environment; time: TimeOfDay }, t: number, curveShift: number, jolt: number, yawPx = 0, gloom = 0): void {
     const bdA = this.get(a.env, a.time);
+    // An overcast sky is the storm backdrop fading in over the usual one.
+    const bdS = gloom > 0.001 ? this.get(a.env, 'storm') : null;
     const bdB = t > 0.001 ? this.get(b.env, b.time) : null;
     for (const bd of this.cache.values()) {
       bd.scroll(curveShift, yawPx);
-      if (bd !== bdA && bd !== bdB) bd.show(0, 0, jolt);
+      if (bd !== bdA && bd !== bdB && bd !== bdS) bd.show(0, 0, jolt);
     }
     bdA.show(1, 0, jolt);
     if (bdB && bdB !== bdA) bdB.show(t, 0.5, jolt);
+    if (bdS && bdS !== bdA && bdS !== bdB) bdS.show(gloom, 0.6, jolt);
   }
 
   destroy(): void {

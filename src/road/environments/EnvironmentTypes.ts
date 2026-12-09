@@ -1,5 +1,6 @@
+import type { GroundCoverKind } from '../GroundCover';
 import { RoadPalette, RoadFence } from '../RoadTypes';
-import { TrackBuilder } from '../TrackBuilder';
+import { RoadStyle } from '../RandomRoad';
 
 export type TimeOfDay = 'day' | 'sunset' | 'night' | 'storm';
 
@@ -9,6 +10,8 @@ export interface SceneryItem {
   x: number;
   /** Extra size multiplier on top of the art's real-world scale. */
   scale: number;
+  /** Draw the art mirrored left to right. */
+  flip?: boolean;
 }
 
 /** A rule describing how often a kind of scenery appears beside the road. */
@@ -23,6 +26,10 @@ export interface SceneryRule {
   side?: -1 | 0 | 1;
   /** Stand on the road's centre line instead of beside it (overpasses); ignores `lateral` and `side`. */
   center?: boolean;
+  /** The art faces right (towards the road from the left side), so it is mirrored on the right side. */
+  faceRoad?: boolean;
+  /** Stand in matching pairs, one directly across the road from the other (street lights); ignores `side`. */
+  pair?: boolean;
 }
 
 /** One horizontally tiling background layer. */
@@ -49,8 +56,13 @@ export interface Environment {
   speedLimitMph: number;
   /** Time of day this environment is set in unless the player overrides it. */
   defaultTime: TimeOfDay;
+  /** What covers the ground beside the road (see GroundCover); none = plain colour. */
+  cover?: GroundCoverKind;
   /** Appends this environment's road to the builder (should end with `close`). */
-  buildTrack: (t: TrackBuilder) => void;
+  /** What the road is like (the layout is random). */
+  road: RoadStyle;
+  /** Guard rails on one side only (e.g. the sea side). */
+  railSide?: -1 | 1;
   scenery: SceneryRule[];
   backdrop: BackdropSpec;
   /** Always drawn in its own colours: ignores the time-of-day tint (the neon level). */

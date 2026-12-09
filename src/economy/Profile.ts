@@ -1,3 +1,4 @@
+import type { DailyState } from '../career/Daily';
 import type { Medal } from '../arcade/Challenges';
 import { VEHICLES, getVehicle } from '../vehicles/VehicleRoster';
 import { VehicleSpec } from '../vehicles/VehicleSpec';
@@ -36,6 +37,8 @@ export interface JobRecord {
   medal: Medal;
   score: number;
   count: number;
+  /** The job's bonus goal has been managed. */
+  bonus?: boolean;
 }
 
 export interface PlayerProfile {
@@ -48,6 +51,10 @@ export interface PlayerProfile {
   highScores: Record<string, ScoreEntry[]>;
   /** Career jobs cleared so far (by job id). */
   completedJobs: Record<string, JobRecord>;
+  /** Career jobs won in a row. */
+  streak: number;
+  /** Which daily jobs are on the board. */
+  daily: DailyState | null;
 }
 
 export type Result = { ok: true } | { ok: false; reason: string };
@@ -63,7 +70,14 @@ export function createProfile(): PlayerProfile {
     vehicles: { [STARTING_VEHICLE]: { upgrades: noUpgrades(), damage: 0, fuel: 1 } },
     highScores: {},
     completedJobs: {},
+    streak: 0,
+    daily: null,
   };
+}
+
+function readDaily(v: unknown): DailyState | null {
+  const o = v as Partial<DailyState> | null | undefined;
+  return o && typeof o.date === 'string' && typeof o.tier === 'number' && [1, 2, 3, 4, 5].includes(o.tier) ? { date: o.date, tier: o.tier } : null;
 }
 
 export const owns = (p: PlayerProfile, id: string): boolean => id in p.vehicles;
@@ -277,7 +291,7 @@ export function deserializeProfile(text: string | null | undefined): PlayerProfi
       const o = rec as Record<string, unknown>;
       const medal = o.medal === 'bronze' || o.medal === 'silver' || o.medal === 'gold' ? o.medal : null;
       if (!medal) continue;
-      completedJobs[id] = { medal, score: Math.floor(num(o.score, 0, 0, 1e9)), count: Math.max(1, Math.floor(num(o.count, 1, 1, 1e6))) };
+      completedJobs[id] = { medal, score: Math.floor(num(o.score, 0, 0, 1e9)), count: Math.max(1, Math.floor(num(o.count, 1, 1, 1e6))), ...(o.bonus === true ? { bonus: true } : {}) };
     }
   }
   const selected = typeof r.selectedVehicle === 'string' && r.selectedVehicle in vehicles ? r.selectedVehicle : Object.keys(vehicles)[0];
@@ -289,5 +303,7 @@ export function deserializeProfile(text: string | null | undefined): PlayerProfi
     vehicles,
     highScores,
     completedJobs,
+    streak: Math.floor(num(r.streak, 0, 0, 1e6)),
+    daily: readDaily(r.daily),
   };
 }

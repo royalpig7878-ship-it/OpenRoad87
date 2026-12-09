@@ -67,6 +67,11 @@ export class TrackBuilder {
     return this;
   }
 
+  /** How high the road is now, in segment lengths. */
+  get height(): number {
+    return this.lastY() / this.cfg.segmentLength;
+  }
+
   straight(length = 25): this {
     return this.addSection(length, length, length, 0, 0);
   }
@@ -99,7 +104,9 @@ export class TrackBuilder {
   close(length = 40): this {
     const back = -this.lastY();
     const third = Math.max(1, Math.floor(length / 3));
-    return this.addSection(third, third, third, 0, back);
+    this.addSection(third, third, third, 0, back);
+    this.segments[this.segments.length - 1].p2.world.y = 0; // easing stops a hair short
+    return this;
   }
 
   get trackLength(): number {

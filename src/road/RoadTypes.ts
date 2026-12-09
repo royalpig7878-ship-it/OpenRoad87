@@ -1,3 +1,4 @@
+import type { GroundCoverKind } from './GroundCover';
 /** A point on the road in world, camera and screen space (segment-based pseudo-3D). */
 export interface RoadPoint {
   world: { x: number; y: number; z: number };
@@ -26,6 +27,8 @@ export interface RoadSegment {
   barrier: boolean;
   /** Which side(s) the barrier stands on: 0 = both, -1 = left only, 1 = right only. */
   barrierSide: -1 | 0 | 1;
+  /** What covers the ground beside the road (from the environment), or plain ground. */
+  cover?: GroundCoverKind;
   /** Wooden roadside fence running along the road (from the environment), or none. */
   fence?: RoadFence;
   /** Set each frame: true when this segment is beyond the loop point relative to the camera. */

@@ -2,6 +2,7 @@ import { setTextCached } from './textUtil';
 import Phaser from 'phaser';
 import { ArcadeSession } from '../arcade/ArcadeSession';
 import { Colors, FONT, VIRTUAL_WIDTH } from '../core/config';
+import { getRival } from '../career/Rivals';
 import { kphToMph } from '../systems/units';
 
 const fmtTime = (s: number) => {
@@ -37,7 +38,10 @@ export class ArcadeHud {
 
     const d = s.def;
     let goal = '';
-    if (d.kind === 'time_trial') goal = `FINISH ${(Math.max(0, d.targetM! - s.distanceM) / 1000).toFixed(2)} KM`;
+    if (d.rival) {
+      const gap = Math.round(s.distanceM - s.rivalM);
+      goal = `${gap >= 0 ? '1ST' : '2ND'}  ${gap >= 0 ? '+' : ''}${gap} M   FINISH ${(Math.max(0, d.targetM! - s.distanceM) / 1000).toFixed(2)} KM`;
+    } else if (d.kind === 'time_trial') goal = `FINISH ${(Math.max(0, d.targetM! - s.distanceM) / 1000).toFixed(2)} KM`;
     else if (d.kind === 'checkpoint') goal = `GATES ${s.checkpoints}   NEXT ${Math.max(0, Math.round(((s.nextGateM ?? 0) - s.distanceM) / 5) * 5)} M`;
     else if (d.kind === 'distance') goal = `DISTANCE ${(s.distanceM / 1000).toFixed(2)} KM`;
     else if (d.kind === 'survival') goal = `SURVIVE  ${(s.distanceM / 1000).toFixed(1)} KM`;
@@ -50,6 +54,14 @@ export class ArcadeHud {
       const slow = speedKph < d.speed.minKph;
       g.fillStyle(0x2a2a34, 1).fillRect(392, 102, 244, 6);
       g.fillStyle(slow ? 0xff3030 : 0x40e070, 1).fillRect(392, 102, 244 * frac, 6);
+    }
+
+    if (d.rival) {
+      // Race track strip: the rival's marker in their colour, yours in white.
+      const at = (m: number) => 392 + 244 * Math.min(1, Math.max(0, m / d.targetM!));
+      g.fillStyle(0x2a2a34, 1).fillRect(392, 103, 244, 4);
+      g.fillStyle(getRival(d.rival).color, 1).fillRect(at(s.rivalM) - 4, 100, 8, 10);
+      g.fillStyle(0xffffff, 1).fillRect(at(s.distanceM) - 3, 100, 6, 10);
     }
 
     if (s.phase === 'countdown') {

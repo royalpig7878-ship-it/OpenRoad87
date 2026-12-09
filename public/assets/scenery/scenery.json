@@ -96,15 +96,15 @@
       "pxPerMetre": 16,
       "anchor": "bottom-centre",
       "kind": "object",
-      "w": 273,
-      "h": 216
+      "w": 293,
+      "h": 209
     },
     "country_farmhouse": {
       "pxPerMetre": 16,
       "anchor": "bottom-centre",
       "kind": "object",
-      "w": 202,
-      "h": 188
+      "w": 215,
+      "h": 162
     },
     "country_windmill": {
       "pxPerMetre": 16,
@@ -166,8 +166,8 @@
       "pxPerMetre": 16,
       "anchor": "bottom-centre",
       "kind": "object",
-      "w": 402,
-      "h": 188
+      "w": 380,
+      "h": 180
     },
     "desert_guardrail": {
       "pxPerMetre": 16,
@@ -244,7 +244,7 @@
       "anchor": "bottom-centre",
       "kind": "object",
       "w": 173,
-      "h": 102
+      "h": 87
     },
     "road_lamppost": {
       "pxPerMetre": 16,

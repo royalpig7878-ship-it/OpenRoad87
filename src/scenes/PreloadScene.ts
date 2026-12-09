@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { removePaintedBolt } from '../road/StormSky';
 import { ensureCockpitAssets, loadSharedCockpitAssets } from '../UI/CockpitView';
 import { VEHICLES } from '../vehicles/VehicleRoster';
 import { TRAFFIC_TYPES } from '../traffic/TrafficData';
@@ -75,6 +76,7 @@ export class PreloadScene extends Phaser.Scene {
   }
 
   create(): void {
+    removePaintedBolt(this);
     // Preload the default car's cockpit so the first drive starts instantly.
     ensureCockpitAssets(this, VEHICLES[0]).then(() => this.scene.start(SceneKeys.MainMenu));
   }

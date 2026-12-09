@@ -1,6 +1,8 @@
 import { UNITS_PER_METRE } from '../traffic/TrafficData';
 import Phaser from 'phaser';
 import { CameraState, RoadConfig, RoadPalette, RoadPoint, RoadSegment } from './RoadTypes';
+import { drawGrass, drawGrid, drawGroundPatches, drawSandDetail, drawShore } from './GroundCover';
+import { drawWetRoad, sheenColor, wetColor } from './WetRoad';
 import { lerpColor } from './RoadPalettes';
 
 /** Wooden fence colours and rail bands (fractions of the fence height). */
@@ -10,6 +12,8 @@ const FENCE_RAILS: [number, number][] = [[0.36, 0.5], [0.7, 0.84]];
 /** World-unit heights of the guardrail and the wooden fence. */
 const RAIL_HEIGHT = 260;
 const FENCE_HEIGHT = 320;
+/** Grass whose base is lower on screen than this is hidden by the dashboard. */
+const GRASS_MAX_Y = 310;
 
 /** Where a road-standing object appears on screen (see RoadRenderer.projectSprite). */
 export interface SpriteProjection {
@@ -171,6 +175,10 @@ export class RoadRenderer {
    * dashes). 1 is the default; larger values cull more (set by graphics quality) to save draw calls on slow devices.
    */
   lod = 1;
+  /** How wet the road looks (0 dry, 1 soaked), how hard it is raining, and a clock in seconds (for waves and drops). */
+  wet = 0;
+  rain = 0;
+  time = 0;
 
   render(cam: CameraState): void {
     const { width, height, horizonY, segmentLength, lanes, roadWidth, cameraHeight, fogDensity } = this.cfg;
@@ -198,6 +206,7 @@ export class RoadRenderer {
     let maxY = height;
 
     // Project nearest -> farthest, accumulating curve offsets. Visible segments go into a reused buffer (no per-frame garbage).
+    const coverLod = this.lod >= 3 ? 2 : 1; // grass is cheap to draw: only the lowest quality shortens it
     const visible = this.visibleBuf;
     let visibleCount = 0;
     for (let n = 0; n < drawDistance; n++) {
@@ -230,6 +239,9 @@ export class RoadRenderer {
       // Ground band spanning the full screen width.
       g.fillStyle(lerpColor(pal.grass[b], pf, fog), 1);
       g.fillRect(0, p2.y, width, Math.max(1, p1.y - p2.y));
+      const n = (seg.index - base.index + this.segments.length) % this.segments.length;
+      drawGroundPatches(g, seg, pal, n, coverLod, width);
+      drawGrid(g, seg, pal, n, coverLod, width);
       // Optional different ground on the left (the sea): from the screen edge to a shore line that follows the road.
       if (pal.groundLeft) {
         const s1 = Math.max(0, Math.min(width, p1.x - p1.w * 2.2));
@@ -241,6 +253,8 @@ export class RoadRenderer {
         }
       }
 
+      drawShore(g, seg, pal, n, this.time);
+
       const rumble1 = p1.w / Math.max(6, 2 * lanes);
       const rumble2 = p2.w / Math.max(6, 2 * lanes);
       const shoulder1 = p1.w * 0.45;
@@ -249,9 +263,15 @@ export class RoadRenderer {
       // Painter's algorithm: one wide shoulder quad, a narrower rumble quad on top, then the road on top of both.
       // (Same picture as separate left/right strips, with 3 quads instead of 5.)
       const lod = this.lod;
-      this.quad(p1.x, p1.y, p1.w + rumble1 + shoulder1, p2.x, p2.y, p2.w + rumble2 + shoulder2, lerpColor(pal.shoulder[b], pf, fog));
+      const wet = this.wet;
+      const sheen = wet > 0 ? sheenColor(pal) : 0;
+      this.quad(p1.x, p1.y, p1.w + rumble1 + shoulder1, p2.x, p2.y, p2.w + rumble2 + shoulder2, lerpColor(wetColor(pal.shoulder[b], sheen, wet, n), pf, fog));
       if (p1.w >= 6 * lod) this.quad(p1.x, p1.y, p1.w + rumble1, p2.x, p2.y, p2.w + rumble2, lerpColor(pal.rumble[b], pf, fog));
-      this.quad(p1.x, p1.y, p1.w, p2.x, p2.y, p2.w, lerpColor(pal.road[b], pf, fog));
+      this.quad(p1.x, p1.y, p1.w, p2.x, p2.y, p2.w, lerpColor(wetColor(pal.road[b], sheen, wet, n), pf, fog));
+
+      drawWetRoad(g, seg, pal, n, wet, this.rain, this.time, lanes);
+      drawSandDetail(g, seg, pal, n - basePercent, coverLod, width, GRASS_MAX_Y);
+      drawGrass(g, seg, pal, n - basePercent, coverLod, width, GRASS_MAX_Y);
 
       // Solid edge lines.
       const edge1 = p1.w - Math.max(1, p1.w / 40);

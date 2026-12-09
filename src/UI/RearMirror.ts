@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { lerpColor } from '../road/RoadPalettes';
+import { BLINKER_AMBER, FRONT_BLINKERS, blinkerLit } from '../traffic/Blinkers';
 import { RoadPalette } from '../road/RoadTypes';
 
 type Pt = { x: number; y: number };
@@ -28,6 +29,11 @@ function clipToRect(poly: Pt[], r: { x: number; y: number; w: number; h: number 
   return out;
 }
 
+/** Distance behind your bumper (world units) over which a car in another lane slides into the mirror. */
+const SLIDE_IN = 350;
+/** How fast cars shrink with distance: a car this far behind (world units) is drawn at half size. */
+const HALF_SIZE_AT = 800;
+
 export interface MirrorRect {
   x: number;
   y: number;
@@ -47,6 +53,9 @@ export interface RearCar {
   widthM?: number;
   /** Optional flashing red/blue bar (police). */
   lights?: boolean;
+  /** Turn signal: -1 left, 1 right. */
+  signal?: -1 | 0 | 1;
+  id?: number;
 }
 
 export interface MirrorState {
@@ -68,14 +77,16 @@ export interface MirrorState {
  */
 export class RearMirror {
   private gfx: Phaser.GameObjects.Graphics;
+  /** Blinkers, in front of the car pictures. */
+  private lampGfx: Phaser.GameObjects.Graphics;
   private sprites: Phaser.GameObjects.Image[] = [];
   private meta: Record<string, { bounds: { w: number } }>;
 
   /** Filled rectangle clipped to the mirror glass so nothing can spill onto the windshield. */
-  private box(x: number, y: number, w: number, h: number, color: number): void {
+  private box(x: number, y: number, w: number, h: number, color: number, g = this.gfx): void {
     const r = this.rect;
     const x0 = Math.max(x, r.x), y0 = Math.max(y, r.y), x1 = Math.min(x + w, r.x + r.w), y1 = Math.min(y + h, r.y + r.h);
-    if (x1 > x0 && y1 > y0) this.gfx.fillStyle(color, 1).fillRect(x0, y0, x1 - x0, y1 - y0);
+    if (x1 > x0 && y1 > y0) g.fillStyle(color, 1).fillRect(x0, y0, x1 - x0, y1 - y0);
   }
 
   /** Filled triangle clipped to the mirror glass. */
@@ -88,6 +99,7 @@ export class RearMirror {
 
   constructor(scene: Phaser.Scene, private rect: MirrorRect, depth: number) {
     this.gfx = scene.add.graphics().setDepth(depth);
+    this.lampGfx = scene.add.graphics().setDepth(depth + 0.6);
     this.meta = (scene.cache.json.get('traffic_meta') ?? {}) as Record<string, { bounds: { w: number } }>;
     for (let i = 0; i < 8; i++) this.sprites.push(scene.add.image(0, 0, '__DEFAULT').setVisible(false).setDepth(depth + 0.5));
   }
@@ -97,6 +109,7 @@ export class RearMirror {
     const g = this.gfx;
     const pal = s.palette;
     g.clear();
+    this.lampGfx.clear();
     this.sprites.forEach((sp) => sp.setVisible(false));
     let used = 0;
 
@@ -158,9 +171,13 @@ export class RearMirror {
     // Cars behind: far to near so near ones overlap.
     const cars = [...s.cars].sort((a, b) => b.distance - a.distance);
     for (const car of cars) {
-      const z = 1 + Math.max(0, car.distance) / 450;
+      const z = 1 + Math.max(0, car.distance) / HALF_SIZE_AT;
       if (z > 15) continue;
-      const cx = screenX(car.x * 0.66, z);
+      // A car in another lane slides in from (and out past) the edge of the glass as you pass each other, instead of
+      // popping up full size.
+      const beside = car.x - s.playerX;
+      const slide = Math.abs(beside) > 0.35 ? Math.sign(beside) * w * 0.28 * Math.max(0, 1 - car.distance / SLIDE_IN) : 0;
+      const cx = Math.round(screenX(car.x * 0.66, z) + slide);
       const base = screenY(z);
       const cw = Math.round((roadHalf * 0.3) / z);
       const ch = Math.round(cw * 0.62);
@@ -199,8 +216,18 @@ export class RearMirror {
     const y0 = Math.max(top, r.y), y1 = Math.min(base, r.y + r.h);
     if (x1 <= x0 || y1 <= y0) return;
     // Phaser draws a cropped image where the uncropped one would be, so position the whole image and crop it.
-    sp.setOrigin(0, 0).setScale(k).setPosition(left, top).setAlpha(1 - 0.7 * f).setVisible(true);
+    sp.setOrigin(0, 0).setScale(k).setPosition(left, top).setAlpha((1 - 0.7 * f) * Math.min(1, Math.max(0, (8600 - car.distance) / 1500))).setVisible(true);
     sp.setCrop((x0 - left) / k, (y0 - top) / k, (x1 - x0) / k, (y1 - y0) / k);
+    const lamps = FRONT_BLINKERS[car.texture!];
+    if (car.signal && lamps && f < 0.6 && blinkerLit(this.time / 1000, car.id ?? 0)) {
+      // The mirror shows left as left; on a flipped picture the lamps swap sides.
+      const useLeft = flip ? car.signal > 0 : car.signal < 0;
+      const [lx, ly] = useLeft ? lamps.left : lamps.right;
+      const size = Math.min(6, Math.max(4, Math.round(26 * k)));
+      const bx = Math.round(left + (flip ? tw - lx : lx) * k - size / 2), by = Math.round(top + ly * k - size / 2);
+      this.box(bx, by, size, size, 0xff7a00, this.lampGfx);
+      this.box(bx + 1, by + 1, size - 2, size - 2, BLINKER_AMBER, this.lampGfx);
+    }
     if (car.lights) {
       const red = Math.floor(this.time / 160) % 2 === 0;
       sp.setTint(red ? 0xffb0b0 : 0xb0c4ff);
@@ -231,5 +258,6 @@ export class RearMirror {
 
   destroy(): void {
     this.gfx.destroy();
+    this.lampGfx.destroy();
   }
 }

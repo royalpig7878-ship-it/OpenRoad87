@@ -10,6 +10,8 @@ import { startDrive } from './startDrive';
 import { kphToMph } from '../systems/units';
 
 const PANEL = { x: 330, y: 70, w: 600, h: 410 };
+/** Centres of the road picker's arrow buttons, from the panel's left edge. */
+const ROAD_ARROWS = { left: 90, right: 345 };
 const medalColor = (def: ChallengeDef, score: number) =>
   score >= def.medals.gold ? '#ffd23f' : score >= def.medals.silver ? '#d0d8e8' : score >= def.medals.bronze ? '#d08850' : '#555566';
 
@@ -141,12 +143,14 @@ export class ArcadeMenuScene extends Phaser.Scene {
     this.text(PANEL.x + 18, PANEL.y + 112, rules.join('\n'), 13, Colors.cyan);
 
     this.text(PANEL.x + 18, PANEL.y + 196, 'ROAD', 13, Colors.grey);
-    this.text(PANEL.x + 70, PANEL.y + 192, `<  ${env.name.toUpperCase()}  >`, 18, Colors.white);
-    this.text(PANEL.x + 360, PANEL.y + 196, `LIMIT ${getEnvironment(env.id).speedLimitMph} MPH`, 12, Colors.grey);
-    const left = this.rect(PANEL.x + 62, PANEL.y + 186, 26, 30, 0x000000, 0.01);
-    left.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.env(-1));
-    const right = this.rect(PANEL.x + 330, PANEL.y + 186, 26, 30, 0x000000, 0.01);
-    right.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.env(1));
+    // The arrows stay put whatever the length of the name between them, and each one is its own button.
+    for (const [x, dir] of [[ROAD_ARROWS.left, -1], [ROAD_ARROWS.right, 1]] as const) {
+      const box = this.rect(PANEL.x + x - 20, PANEL.y + 184, 40, 36, 0x2a2550, 1, 0x6a60b0);
+      box.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.env(dir));
+      this.text(PANEL.x + x, PANEL.y + 202, dir < 0 ? '<' : '>', 20, Colors.yellow).setOrigin(0.5);
+    }
+    this.text(PANEL.x + (ROAD_ARROWS.left + ROAD_ARROWS.right) / 2, PANEL.y + 202, env.name.toUpperCase(), 18, Colors.white).setOrigin(0.5);
+    this.text(PANEL.x + 380, PANEL.y + 196, `LIMIT ${getEnvironment(env.id).speedLimitMph} MPH`, 12, Colors.grey);
 
     // Medals and high scores.
     this.text(PANEL.x + 18, PANEL.y + 236, 'MEDALS', 13, Colors.grey);

@@ -152,7 +152,17 @@ function canopy(c, cx, cy, rx, ry, count, seed, ramp = RA, rmin = 8, rmax = 14) 
 
 // simple 3D: profile in the x/y plane extruded along z; oblique view from upper left-front
 const A3 = 0.35, B3 = 0.22
-function scene3(prims, pad = 6, pxm = S) {
+// `eye` = [x, z]: instead draw in true perspective from a driver's eye, x metres to the right and z metres in front, so
+// walls running away from you keep their feet on the ground (the oblique view lifts them, as if seen from above).
+const EYE_Y = 2.6
+function scene3(prims, pad = 6, pxm = S, eye = null) {
+  if (eye) {
+    const [ex, ez] = eye, at = (x, y, z) => { const s = ez / (ez + z); return [ex + (x - ex) * s, EYE_Y + (y - EYE_Y) * s] }
+    let u0 = 1e9, u1 = -1e9, w0 = 1e9, w1 = -1e9
+    for (const p of prims) for (const [x, y] of p.prof) for (const z of [p.z0, p.z1]) { const [u, w] = at(x, y, z); u0 = Math.min(u0, u); u1 = Math.max(u1, u); w0 = Math.min(w0, w); w1 = Math.max(w1, w) }
+    const W = Math.ceil((u1 - u0) * pxm) + pad * 2, H = Math.ceil((w1 - w0) * pxm) + pad + 1
+    return { W, H, q: (x, y, z) => { const [u, w] = at(x, y, z); return [pad + (u - u0) * pxm, H - 1 - (w - w0) * pxm] }, sees: (nx, ny, x, y) => nx * (ex - x) + ny * (EYE_Y - y) > 0 }
+  }
   let u0 = 1e9, u1 = -1e9, w0 = 1e9, w1 = -1e9
   for (const p of prims) for (const [x, y] of p.prof) for (const z of [p.z0, p.z1]) {
     const u = x + z * A3, w = y + z * B3; u0 = Math.min(u0, u); u1 = Math.max(u1, u); w0 = Math.min(w0, w); w1 = Math.max(w1, w)
@@ -166,7 +176,7 @@ function extrude(c, V, p) {
   for (let i = 0; i < n; i++) {
     const [x0, y0] = p.prof[i], [x1, y1] = p.prof[(i + 1) % n], L = Math.hypot(x1 - x0, y1 - y0) || 1
     const nx = (y1 - y0) / L, ny = -(x1 - x0) / L
-    if (nx > 0.01 || ny > 0.01) faces.push({ nx, ny, pts: [[x0, y0, p.z0], [x1, y1, p.z0], [x1, y1, p.z1], [x0, y0, p.z1]] })
+    if (V.sees ? V.sees(nx, ny, x0, y0) && ny > -0.5 : nx > 0.01 || ny > 0.01) faces.push({ nx, ny, pts: [[x0, y0, p.z0], [x1, y1, p.z0], [x1, y1, p.z1], [x0, y0, p.z1]] })
   }
   faces.sort((a, b) => a.nx + a.ny - (b.nx + b.ny))
   for (const f of faces) {
@@ -333,12 +343,12 @@ use(R.barn, R.roof, R.paint, R.concrete)
 {
   const prims = [
     prism([[-5, 0], [5, 0], [5, 4], [3.4, 6.6], [0, 7.8], [-3.4, 6.6], [-5, 4]], 0, 8, { near: "3", side: "2", roofLit: "C", roofDark: "A", top: "B" }),
-    boxP(-9.2, -5.9, 0, 12.6, 2, 2.1, {}),     // silo footprint for sizing only
+    boxP(-9.1, -5.4, 0, 12.6, 0, 0.6, {}),     // silo footprint for sizing only
   ]
-  const V = scene3(prims)
+  const V = scene3(prims, 6, S, [28, 46])
   obj("country_barn", V.W, V.H, S, (c) => {
     // silo: lit cylinder with a dome cap and hoops
-    const [sx, sy] = V.q(-7.55, 0, 3), r = 1.6 * S, top = sy - 11 * S
+    const [sx, sy] = V.q(-7.2, 0, 0.6), r = 1.6 * S, top = sy - 11 * S
     for (let y = Math.round(top); y <= sy; y++) for (let x = Math.round(sx - r); x <= sx + r; x++) { const nx = (x - sx) / r; P(c, x, y, "FGHIJ"[lvl(light(nx, -0.1), x, y)]) }
     for (let y = Math.round(top - r * 0.8); y < top; y++) for (let x = Math.round(sx - r); x <= sx + r; x++) { const nx = (x - sx) / r, ny = (y - top) / (r * 0.8); if (nx * nx + ny * ny <= 1) P(c, x, y, "ABCDE"[lvl(light(nx, ny), x, y)]) }
     for (let y = Math.round(top) + 10; y < sy; y += 16) c.hline(Math.round(sx - r), y, Math.round(2 * r), "G")
@@ -359,9 +369,9 @@ use(R.barn, R.roof, R.paint, R.concrete)
 use(R.paint, R.roof, R.brick, R.wood)
 {
   const main = prism([[-4, 0], [4, 0], [4, 6], [0, 9], [-4, 6]], 0, 8, { near: "3", side: "2", roofLit: "C", roofDark: "A", top: "B" })
-  const chimney = boxP(1.8, 2.6, 6, 10, 5, 5.8, { near: "H", side: "G", roofLit: "I", roofDark: "G", top: "I" })
-  const porch = boxP(-4.3, 4.3, 2.8, 3.1, -2.2, 0, { near: "4", side: "3", roofLit: "C", roofDark: "B", top: "C" })
-  const V = scene3([main, chimney, porch])
+  const chimney = boxP(1.6, 2.4, 7.2, 10.2, 4, 4.8, { near: "H", side: "G", roofLit: "I", roofDark: "G", top: "I" })
+  const porch = boxP(-4.3, 4.3, 2.8, 3.1, -1.1, -0.1, { near: "4", side: "3", roofLit: "C", roofDark: "B", top: "C" })
+  const V = scene3([main, chimney, porch, boxP(-4.3, 4.3, 0, 1, -1.1, -1, {})], 6, S, [28, 46])
   obj("country_farmhouse", V.W, V.H, S, (c) => {
     extrude(c, V, main)
     for (let y = 0.25; y < 6; y += 0.25) line3(c, V, [-4, y, 0], [4, y, 0], "2")        // clapboard
@@ -372,9 +382,10 @@ use(R.paint, R.roof, R.brick, R.wood)
     nearRect(c, V, -0.6, 0.6, 7.2, 8.0, 0, "v")                                          // attic window
     for (const z of [2, 5.5]) { sideRect(c, V, 4, z, z + 0.9, 3.6, 4.9, "v"); sideRect(c, V, 4, z, z + 0.9, 0.9, 2.2, "v") }
     extrude(c, V, chimney)
+    poly(c, [...V.q(-4.3, 3.1, -1.1), ...V.q(4.3, 3.1, -1.1), ...V.q(4.2, 3.7, 0), ...V.q(-4.2, 3.7, 0)], "B")   // porch roof
     extrude(c, V, porch)
-    for (const x of [-4.1, -1.4, 1.4, 4.1]) { line3(c, V, [x, 0, -2.1], [x, 2.8, -2.1], "4", 2) }
-    line3(c, V, [-4.3, 0.9, -2.1], [4.3, 0.9, -2.1], "4"); for (let x = -4.1; x < 4.2; x += 0.3) line3(c, V, [x, 0.1, -2.1], [x, 0.9, -2.1], "3")   // porch rail + balusters
+    for (const x of [-4.1, -1.4, 1.4, 4.1]) { line3(c, V, [x, 0, -1.1], [x, 2.8, -1.1], "4", 2) }
+    line3(c, V, [-4.3, 0.9, -1.1], [4.3, 0.9, -1.1], "4"); for (let x = -4.1; x < 4.2; x += 0.3) line3(c, V, [x, 0.1, -1.1], [x, 0.9, -1.1], "3")   // porch rail + balusters
     outline(c)
   })
 }
@@ -514,7 +525,7 @@ use(R.paint, R.orange, R.steel, R.concrete)
   const canopyB = boxP(-1.5, 9, 4.4, 5.1, 0.5, 6.5, { near: "D", side: "C", roofLit: "4", roofDark: "3", top: "4" })
   const island = boxP(0, 8, 0, 0.2, 2.6, 4.2, { near: "M", side: "L", roofLit: "O", roofDark: "N", top: "O" })
   const pole = boxP(10, 12.4, 0, 11.2, 2, 2.4, {})
-  const V = scene3([bld, band, canopyB, island, pole])
+  const V = scene3([bld, band, canopyB, island, pole], 6, S, [34, 50])
   obj("desert_gas_station", V.W, V.H, S, (c) => {
     extrude(c, V, bld); extrude(c, V, band)
     for (const x of [-11.4, -8.4]) { nearRect(c, V, x, x + 2.6, 0, 3.0, 3, "H"); for (let y = 0.5; y < 3; y += 0.5) line3(c, V, [x, y, 3], [x + 2.6, y, 3], "G"); nearRect(c, V, x + 0.3, x + 2.3, 1.9, 2.4, 3, "v") }
@@ -687,7 +698,7 @@ use(R.paint, R.steel, R.concrete, R.orange)
   const booth = boxP(-1.1, 1.1, 0.25, 2.9, 0, 3, { near: "3", side: "2", roofLit: "4", roofDark: "3", top: "4" })
   const roof = boxP(-1.3, 1.3, 2.9, 3.1, -0.1, 3.1, { near: "B", side: "A", roofLit: "C", roofDark: "B", top: "C" })
   const canopyT = boxP(-4.2, 4.2, 4.2, 4.8, -0.8, 3.8, { near: "N", side: "M", roofLit: "4", roofDark: "3", top: "4" })
-  const V = scene3([island, booth, roof, canopyT, boxP(1.1, 4.8, 0.9, 1.1, 0.1, 0.2, {})])
+  const V = scene3([island, booth, roof, canopyT, boxP(1.1, 4.8, 0.9, 1.1, 0.1, 0.2, {})], 6, S, [14, 30])
   obj("road_toll_booth", V.W, V.H, S, (c) => {
     for (const x of [-3.8, 3.8]) line3(c, V, [x, 0, 3.4], [x, 4.2, 3.4], "C", 3)
     extrude(c, V, island)

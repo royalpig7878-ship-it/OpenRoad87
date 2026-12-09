@@ -1,3 +1,5 @@
+import type { PoliceLevel } from '../police/PoliceData';
+import type { WeatherKind } from '../systems/DynamicWeather';
 import { DifficultyName } from '../traffic/TrafficData';
 
 export type ChallengeKind = 'time_trial' | 'checkpoint' | 'distance' | 'survival' | 'high_speed' | 'police_escape';
@@ -22,8 +24,15 @@ export interface ChallengeDef {
   /** High-speed challenge: stay above `minKph` or the meter (seconds of grace) drains. */
   speed?: { minKph: number; meterS: number };
   trafficLevel: DifficultyName;
-  /** Police: level and whether a pursuit is already underway at the start. */
-  police?: { level: number; startPursuit: boolean };
+  /** Weather for the whole run (otherwise random). */
+  weather?: WeatherKind;
+  /** A rival (see Rivals) racing you to the finish: they get there first, you lose. */
+  rival?: string;
+  /**
+   * Police: level, and whether a pursuit begins once you are moving. `tune` overrides the level's numbers: in traffic
+   * even a fast car averages about 150 km/h, so free-drive cruisers could never be outrun in the time allowed.
+   */
+  police?: { level: number; startPursuit: boolean; tune?: Partial<PoliceLevel> };
   /** Score needed for each medal. */
   medals: { bronze: number; silver: number; gold: number };
 }
@@ -33,37 +42,37 @@ export const CHALLENGES: ChallengeDef[] = [
     id: 'time_trial', name: 'Time Trial', kind: 'time_trial',
     blurb: 'Reach the finish line 3 km away before time runs out. Spare time is worth points.',
     env: 'mountain', timeLimit: 95, targetM: 3000, trafficLevel: 'easy',
-    medals: { bronze: 3500, silver: 5500, gold: 8000 },
+    medals: { bronze: 3000, silver: 3900, gold: 5200 },
   },
   {
     id: 'checkpoint', name: 'Checkpoint Rush', kind: 'checkpoint',
     blurb: 'Every checkpoint adds time. Keep it going until the clock hits zero.',
     env: 'desert', timeLimit: 50, maxTimeS: 240, checkpoint: { everyM: 1000, bonusS: 16 }, trafficLevel: 'normal',
-    medals: { bronze: 5000, silver: 9000, gold: 14000 },
+    medals: { bronze: 4500, silver: 9000, gold: 16000 },
   },
   {
     id: 'distance', name: 'Long Haul', kind: 'distance',
     blurb: 'Drive as far as you can in 150 seconds.',
     env: 'country', timeLimit: 150, trafficLevel: 'normal',
-    medals: { bronze: 6000, silver: 9500, gold: 14000 },
+    medals: { bronze: 3000, silver: 5200, gold: 9000 },
   },
   {
     id: 'survival', name: 'Rush Hour', kind: 'survival',
     blurb: 'Heavy traffic. Survive 90 seconds without wrecking the car. Near misses pay double.',
     env: 'night', timeLimit: 90, trafficLevel: 'extreme',
-    medals: { bronze: 4000, silver: 7000, gold: 11000 },
+    medals: { bronze: 1200, silver: 3200, gold: 8500 },
   },
   {
     id: 'high_speed', name: 'Redline', kind: 'high_speed',
-    blurb: 'Stay above 106 mph. Slow down and the speed meter drains: run it dry and it is over.',
-    env: 'coastal', timeLimit: 120, speed: { minKph: 170, meterS: 8 }, trafficLevel: 'normal',
-    medals: { bronze: 5500, silver: 8500, gold: 12500 },
+    blurb: 'Get above 90 mph and stay there. Slow down and the speed meter drains: run it dry and it is over.',
+    env: 'coastal', timeLimit: 120, speed: { minKph: 145, meterS: 12 }, trafficLevel: 'easy',
+    medals: { bronze: 2500, silver: 4000, gold: 6300 },
   },
   {
     id: 'police_escape', name: 'Hot Pursuit', kind: 'police_escape',
-    blurb: 'The police are already after you. Lose them within 2 minutes. Get busted and it is over.',
-    env: 'forest', timeLimit: 120, trafficLevel: 'normal', police: { level: 2, startPursuit: true },
-    medals: { bronze: 5000, silver: 8500, gold: 13000 },
+    blurb: 'The police are right behind you. Lose them within 2 minutes. Get busted and it is over.',
+    env: 'forest', timeLimit: 120, trafficLevel: 'normal', police: { level: 2, startPursuit: true, tune: { topKph: 150, accel: 11, bustTime: 7 } },
+    medals: { bronze: 4500, silver: 7800, gold: 8700 },
   },
 ];
 

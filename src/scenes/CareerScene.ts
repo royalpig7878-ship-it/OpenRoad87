@@ -1,8 +1,11 @@
 import Phaser from 'phaser';
 import { audio } from '../audio/AudioManager';
 import { SceneKeys, TextureKeys, Colors, FONT } from '../core/config';
-import { JOBS, MEDAL_PAY_MULT, FIRST_CLEAR_BONUS } from '../career/Jobs';
-import { ENV_UNLOCK_REP, checkRequirements, isEnvUnlocked, jobStatus, payFor, rankFor, repFor } from '../career/Career';
+import { CHAPTERS, Chapter, JOBS, JobDef, bonusText } from '../career/Jobs';
+import { DAILY_SWEEP, findJob, hoursLeft, todaysJobs } from '../career/Daily';
+import { RIVALS } from '../career/Rivals';
+import { makeRivalArt } from '../career/rivalArt';
+import { BONUS_PAY, ENV_UNLOCK_REP, RANKS, checkRequirements, isChampion, isEnvUnlocked, jobStatus, payFor, rankFor, rematchLevel, repFor, rivalsBeaten, streakBonus } from '../career/Career';
 import { getEnvironment } from '../road/environments/Environments';
 import { getProfile } from '../economy/currentProfile';
 import { effectiveSpec, fuelLevel } from '../economy/Profile';
@@ -10,19 +13,27 @@ import { getVehicle } from '../vehicles/VehicleRoster';
 import { startDrive } from './startDrive';
 import { kphToMph } from '../systems/units';
 
-const ROWS = 8;
-const ROW_H = 46;
+const ROW_H = 60;
+/** Locked jobs: quiet but still readable. */
+const DIM = '#a09cc0';
+const accentOf = (c: Chapter): number => (c === 'neon' ? 0xff2fa8 : c === 'rivals' ? 0xff5a4a : c === 'daily' ? 0x60ff90 : 0xffd23f);
+const hex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
+const jobsIn = (c: Chapter): JobDef[] => (c === 'daily' ? todaysJobs(getProfile()) : JOBS.filter((j) => j.chapter === c));
 const MEDAL_COLOR = { none: 0x1c1a2c, bronze: 0xd08850, silver: 0xd0d8e8, gold: 0xffd23f } as const;
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
 /**
  * The career job board: take jobs for cash and reputation, see what each job needs from your car,
  * and watch roads and jobs unlock as your reputation grows.
- * Keyboard: Up/Down select, Enter start, G garage, Esc back. Mouse/touch: tap a job, then the buttons.
+ * Jobs are grouped in chapters. Keyboard: Left/Right chapter, Up/Down select, Enter start, G garage, Esc back. Mouse/touch: tap a job, then the buttons.
  */
 export class CareerScene extends Phaser.Scene {
   private cursor = 0;
-  private top = 0;
+  private chapter = 0;
+
+  private get jobs(): JobDef[] {
+    return jobsIn(CHAPTERS[this.chapter].id);
+  }
   private view!: Phaser.GameObjects.Container;
   private starting = false;
   private notice = '';
@@ -34,8 +45,11 @@ export class CareerScene extends Phaser.Scene {
   init(data?: { jobId?: string }): void {
     this.starting = false;
     this.notice = '';
-    const i = data?.jobId ? JOBS.findIndex((j) => j.id === data.jobId) : -1;
-    if (i >= 0) this.cursor = i;
+    const job = data?.jobId ? findJob(data.jobId) : undefined;
+    if (job) {
+      this.chapter = CHAPTERS.findIndex((c) => c.id === job.chapter);
+      this.cursor = Math.max(0, this.jobs.findIndex((j) => j.id === job.id));
+    }
   }
 
   create(): void {
@@ -45,7 +59,10 @@ export class CareerScene extends Phaser.Scene {
     this.add.image(480, 270, 'career_bg');
     this.add.rectangle(480, 270, 960, 540, 0x05060f, 0.6);
     this.view = this.add.container(0, 0);
+    for (const r of RIVALS) makeRivalArt(this, r);
     const kb = this.input.keyboard!;
+    for (const k of ['LEFT', 'A', 'Q']) kb.on(`keydown-${k}`, () => this.turnTo(this.chapter - 1));
+    for (const k of ['RIGHT', 'D', 'E']) kb.on(`keydown-${k}`, () => this.turnTo(this.chapter + 1));
     kb.on('keydown-UP', () => this.move(-1));
     kb.on('keydown-DOWN', () => this.move(1));
     kb.on('keydown-W', () => this.move(-1));
@@ -57,22 +74,22 @@ export class CareerScene extends Phaser.Scene {
     kb.on('keydown-SPACE', () => void this.start());
     kb.on('keydown-G', () => this.scene.start(SceneKeys.Garage));
     kb.on('keydown-ESC', () => this.back());
-    this.scrollIntoView();
+    this.redraw();
+  }
+
+  private turnTo(i: number): void {
+    this.chapter = (i + CHAPTERS.length) % CHAPTERS.length;
+    this.cursor = 0;
+    this.notice = '';
+    audio.sfx('uiMove');
     this.redraw();
   }
 
   private move(d: number): void {
-    this.cursor = (this.cursor + d + JOBS.length) % JOBS.length;
+    this.cursor = (this.cursor + d + this.jobs.length) % this.jobs.length;
     audio.sfx('uiMove');
     this.notice = '';
-    this.scrollIntoView();
     this.redraw();
-  }
-
-  private scrollIntoView(): void {
-    if (this.cursor < this.top) this.top = this.cursor;
-    if (this.cursor >= this.top + ROWS) this.top = this.cursor - ROWS + 1;
-    this.top = Math.max(0, Math.min(JOBS.length - ROWS, this.top));
   }
 
   private back(): void {
@@ -85,9 +102,9 @@ export class CareerScene extends Phaser.Scene {
   private async start(): Promise<void> {
     if (this.starting) return;
     const p = getProfile();
-    const job = JOBS[this.cursor];
+    const job = this.jobs[this.cursor];
     const spec = effectiveSpec(p, p.selectedVehicle);
-    const status = jobStatus(job, p.reputation, spec, p.vehicles[p.selectedVehicle]?.damage ?? 0, fuelLevel(p, p.selectedVehicle));
+    const status = jobStatus(job, p.reputation, spec, p.vehicles[p.selectedVehicle]?.damage ?? 0, fuelLevel(p, p.selectedVehicle), p.completedJobs);
     if (status.state !== 'available') {
       this.notice = status.reason;
       this.redraw();
@@ -127,84 +144,121 @@ export class CareerScene extends Phaser.Scene {
     const car = getVehicle(p.selectedVehicle);
     const spec = effectiveSpec(p, car.id);
     const damage = p.vehicles[car.id]?.damage ?? 0;
+    const fuel = fuelLevel(p, car.id);
     const rank = rankFor(p.reputation);
+    const statusOf = (j: JobDef) => jobStatus(j, p.reputation, spec, damage, fuel, p.completedJobs);
+    const isOpen = (j: JobDef) => statusOf(j).state !== 'locked';
 
-    // Header.
-    this.text(24, 14, 'CAREER', 34, Colors.yellow);
-    this.text(24, 54, `${rank.name}   REP ${p.reputation}`, 14, Colors.cyan);
-    if (rank.next) {
-      this.rect(190, 58, 130, 8, 0x000000, 0.8);
-      const prev = [0, 50, 150, 300, 600][rank.index];
-      this.rect(190, 58, 130 * Math.min(1, (p.reputation - prev) / (rank.next.rep - prev)), 8, 0x4de1ff);
+    // Header: who you are and how far you have come.
+    this.text(24, 8, 'CAREER', 30, Colors.yellow);
+    const champion = isChampion(p.completedJobs);
+    this.text(24, 46, `${champion ? 'KING OF THE ROAD' : rank.name}   REP ${p.reputation}`, 13, champion ? Colors.yellow : Colors.cyan);
+    if (rank.next && !champion) {
+      const from = RANKS[rank.index].rep;
+      this.rect(190, 50, 130, 8, 0x000000, 0.8);
+      this.rect(190, 50, 130 * Math.max(0, Math.min(1, (p.reputation - from) / (rank.next.rep - from))), 8, 0x4de1ff);
     }
-    this.view.add(this.add.image(580, 24, 'ui_coin'));
-    this.text(600, 12, money(p.money), 22, Colors.yellow);
-    this.text(740, 18, `${car.name.toUpperCase()}  DMG ${Math.round(damage)}%`, 13, damage >= 50 ? '#ff6050' : Colors.white);
+    const recs = JOBS.map((j) => p.completedJobs[j.id]).filter(Boolean);
+    this.text(346, 14, `JOBS ${recs.length}/${JOBS.length}   GOLD ${recs.filter((r) => r.medal === 'gold').length}   STARS ${recs.filter((r) => r.bonus).length}   RIVALS ${rivalsBeaten(p.completedJobs)}/${RIVALS.length}`, 13, Colors.white);
+    this.text(346, 36, p.streak > 0 ? `WIN STREAK ${p.streak}   NEXT JOB PAYS +${Math.round(streakBonus(p.streak) * 100)}%` : 'WIN JOBS IN A ROW FOR EXTRA PAY', 12, p.streak > 0 ? '#ff9a4a' : Colors.grey);
+    this.view.add(this.add.image(776, 22, 'ui_coin'));
+    this.text(796, 10, money(p.money), 22, Colors.yellow);
+    this.text(764, 42, `${car.name.toUpperCase()}  DMG ${Math.round(damage)}%`, 12, damage >= 50 ? '#ff6050' : Colors.white);
 
-    // Job list.
-    for (let r = 0; r < ROWS; r++) {
-      const i = this.top + r;
-      const job = JOBS[i];
-      const y = 78 + r * ROW_H;
+    // Chapter tabs.
+    const tabW = 928 / CHAPTERS.length;
+    CHAPTERS.forEach((c, i) => {
+      const jobs = jobsIn(c.id);
+      const sel = i === this.chapter;
+      const open = jobs.some(isOpen);
+      const fresh = jobs.some((j) => isOpen(j) && !p.completedJobs[j.id]);
+      const done = jobs.every((j) => p.completedJobs[j.id]);
+      const tab = this.rect(16 + i * tabW, 70, tabW - 4, 34, sel ? 0x2a2550 : 0x14122a, 0.97, sel ? accentOf(c.id) : 0x2a2850);
+      tab.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.turnTo(i));
+      this.text(16 + i * tabW + (tabW - 4) / 2, 87, c.name, 13, sel ? hex(accentOf(c.id)) : open ? Colors.white : DIM).setOrigin(0.5);
+      if (done || fresh) this.rect(16 + i * tabW + tabW - 16, 74, 8, 8, done ? 0xffd23f : 0x60ff90); // gold = all cleared, green = something new to do
+    });
+
+    // Jobs in this chapter.
+    const chapter = CHAPTERS[this.chapter];
+    const accent = accentOf(chapter.id);
+    const jobs = this.jobs;
+    jobs.forEach((job, i) => {
+      const y = 112 + i * ROW_H;
       const sel = i === this.cursor;
-      const st = jobStatus(job, p.reputation, spec, damage, fuelLevel(p, p.selectedVehicle));
+      const st = statusOf(job);
       const rec = p.completedJobs[job.id];
-      const row = this.rect(16, y, 316, ROW_H - 4, sel ? 0x2a2550 : 0x14122a, 0.95, sel ? 0xffd23f : 0x2a2850);
+      const row = this.rect(16, y, 316, ROW_H - 5, sel ? 0x2a2550 : 0x14122a, 0.95, sel ? accent : 0x2a2850);
       row.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
         if (this.cursor === i) void this.start();
         else {
           this.cursor = i;
           this.notice = '';
+          audio.sfx('uiMove');
           this.redraw();
         }
       });
       const dim = st.state === 'locked';
-      this.text(26, y + 4, job.name.toUpperCase(), 14, dim ? Colors.grey : Colors.white);
-      this.text(26, y + 22, st.state === 'locked' ? st.reason : st.state === 'blocked' ? st.reason : rec ? `CLEARED - ${rec.medal.toUpperCase()}` : 'AVAILABLE', 10, st.state === 'available' ? (rec ? '#60ff90' : Colors.cyan) : st.state === 'blocked' ? '#ff9a4a' : Colors.grey, false);
-      this.text(262, y + 6, `T${job.tier}`, 12, Colors.grey);
-      this.text(262, y + 22, money(job.pay), 11, dim ? Colors.grey : Colors.yellow, false);
-      this.rect(306, y + 8, 14, 14, rec ? MEDAL_COLOR[rec.medal] : 0x1c1a2c, 1, 0x555566);
-    }
-    this.text(24, 452, `${this.top + 1}-${Math.min(JOBS.length, this.top + ROWS)} OF ${JOBS.length}  (UP/DOWN FOR MORE)`, 10, Colors.grey, false);
+      this.text(28, y + 8, job.name.toUpperCase(), 15, dim ? DIM : Colors.white);
+      this.text(28, y + 30, st.state !== 'available' ? st.reason : rec ? (job.challenge.rival ? `BEATEN ${rec.count}X - REMATCH IS FASTER` : `CLEARED - ${rec.medal.toUpperCase()}`) : job.challenge.rival ? 'READY TO RACE' : 'AVAILABLE', 10, st.state === 'available' ? (rec ? '#60ff90' : Colors.cyan) : st.state === 'blocked' ? '#ff9a4a' : DIM, false);
+      this.text(242, y + 30, money(job.pay), 11, dim ? DIM : Colors.yellow, false);
+      this.rect(304, y + 8, 16, 16, rec ? MEDAL_COLOR[rec.medal] : 0x1c1a2c, 1, 0x555566);
+      this.star(312, y + 38, !!rec?.bonus);
+    });
+    const cleared = jobs.filter((j) => p.completedJobs[j.id]).length;
+    this.text(24, 420, chapter.blurb, 12, Colors.white, false, 300);
+    this.text(24, 462, `${cleared} OF ${jobs.length} ${chapter.id === 'rivals' ? 'BEATEN' : 'CLEARED'}`, 12, cleared === jobs.length ? Colors.yellow : Colors.grey);
+    if (chapter.id === 'daily') this.text(24, 400, `ALL 3: +${money(DAILY_SWEEP * (p.daily?.tier ?? 1))}   NEW JOBS IN ${hoursLeft()} H`, 12, '#60ff90');
+    this.rect(170, 466, 156, 8, 0x000000, 0.8);
+    this.rect(170, 466, (156 * cleared) / jobs.length, 8, accent);
 
     // Details.
-    const job = JOBS[this.cursor];
-    const st = jobStatus(job, p.reputation, spec, damage, fuelLevel(p, p.selectedVehicle));
+    const job = jobs[this.cursor];
+    const st = statusOf(job);
     const rec = p.completedJobs[job.id];
     const env = getEnvironment(job.challenge.env);
-    const X = 346;
-    this.rect(X, 74, 598, 414, 0x0c0a1a, 0.92, 0xffd23f);
-    this.text(X + 16, 82, job.name.toUpperCase(), 24, Colors.yellow);
-    this.text(X + 16, 112, `CLIENT: ${job.client}`, 12, Colors.cyan);
-    this.text(X + 16, 134, job.blurb, 13, Colors.white, false, 560);
-
     const c = job.challenge;
-    const rules = [`TIME ${c.timeLimit} S`, c.targetM ? `${(c.targetM / 1000).toFixed(1)} KM` : '', c.speed ? `KEEP ABOVE ${Math.round(kphToMph(c.speed.minKph))} MPH` : '', c.police ? `POLICE LEVEL ${c.police.level}` : '', `TRAFFIC ${c.trafficLevel.toUpperCase()}`].filter(Boolean).join('   ');
-    this.text(X + 16, 184, rules, 12, Colors.white);
+    const X = 346;
+    this.rect(X, 112, 598, 376, 0x0c0a1a, 0.92, accent);
+    this.text(X + 16, 120, job.name.toUpperCase(), 24, hex(accent));
+    this.text(X + 16, 150, c.rival ? 'FIRST TO THE FINISH LINE WINS' : `CLIENT: ${job.client}`, 12, Colors.cyan);
+    this.text(X + 16, 170, job.blurb, 13, Colors.white, false, c.rival ? 400 : 560);
+    if (c.rival && this.textures.exists(`rival_${c.rival}_back`)) this.view.add(this.add.image(X + 506, 166, `rival_${c.rival}_back`));
+
+    const rules = [`TIME ${c.timeLimit} S`, c.targetM ? `${(c.targetM / 1000).toFixed(1)} KM` : '', c.speed ? `KEEP ABOVE ${Math.round(kphToMph(c.speed.minKph))} MPH` : '', c.police ? `POLICE LEVEL ${c.police.level}` : '', `TRAFFIC ${c.trafficLevel.toUpperCase()}`, c.weather ? `WEATHER ${c.weather.toUpperCase()}` : ''].filter(Boolean).join('   ');
+    this.text(X + 16, 214, rules, 12, Colors.white);
     const unlocked = isEnvUnlocked(p.reputation, env.id);
-    this.text(X + 16, 206, `ROAD: ${env.name.toUpperCase()}${unlocked ? '' : `  (LOCKED - REP ${ENV_UNLOCK_REP[env.id]})`}`, 12, unlocked ? Colors.white : '#ff9a4a');
+    this.text(X + 16, 234, `ROAD: ${env.name.toUpperCase()}${unlocked ? '' : `  (LOCKED - REP ${ENV_UNLOCK_REP[env.id]})`}`, 12, unlocked ? Colors.white : '#ff9a4a');
 
     // Requirements vs the current car.
-    this.text(X + 16, 236, 'YOUR CAR MUST HAVE', 12, Colors.grey);
+    this.text(X + 16, 262, 'YOUR CAR MUST HAVE', 12, Colors.grey);
     const checks = checkRequirements(spec, job.requirements);
-    if (checks.length === 0) this.text(X + 16, 256, 'NOTHING SPECIAL - ANY CAR WILL DO', 12, '#60ff90', false);
-    checks.forEach((ch, i) => this.text(X + 16, 256 + i * 34, `${ch.ok ? 'OK' : 'NO'}  ${ch.label}\n    NEED ${ch.need}   HAVE ${ch.have}`, 12, ch.ok ? '#60ff90' : '#ff6050'));
+    if (checks.length === 0) this.text(X + 16, 280, 'NOTHING SPECIAL - ANY CAR WILL DO', 12, '#60ff90', false);
+    checks.forEach((ch, i) => this.text(X + 16, 280 + i * 31, `${ch.ok ? 'OK' : 'NO'}  ${ch.label}\n    NEED ${ch.need}   HAVE ${ch.have}`, 12, ch.ok ? '#60ff90' : '#ff6050'));
 
-    // Pay.
-    this.text(X + 330, 236, 'PAY (FIRST CLEAR)', 12, Colors.grey);
+    // Pay: what you would earn now.
+    const first = !rec;
+    const rematch = rematchLevel(job, p.completedJobs);
+    this.text(X + 310, 262, first ? 'PAY (FIRST CLEAR)' : rematch ? `PAY (REMATCH ${rematch})` : 'PAY (REPLAY)', 12, Colors.grey);
     (['bronze', 'silver', 'gold'] as const).forEach((m, i) => {
-      this.rect(X + 330, 258 + i * 22, 12, 12, MEDAL_COLOR[m], 1, 0x555566);
-      this.text(X + 350, 255 + i * 22, `${m.toUpperCase()} ${c.medals[m].toLocaleString('en-US')} PTS = ${money(payFor(job, m, true))}  +${repFor(job, m, true)} REP`, 11, Colors.white, false);
+      this.rect(X + 310, 283 + i * 20, 12, 12, MEDAL_COLOR[m], 1, 0x555566);
+      this.text(X + 330, 281 + i * 20, `${m.toUpperCase()} ${c.medals[m].toLocaleString('en-US')} = ${money(payFor(job, m, first, rematch))} +${repFor(job, m, first)} REP`, 11, Colors.white, false);
     });
-    this.text(X + 330, 326, `REPLAYS PAY ${Math.round((MEDAL_PAY_MULT.bronze * 0.6 / FIRST_CLEAR_BONUS) * 100)}% OF THAT`, 10, Colors.grey, false);
+    this.star(X + 316, 353, !!rec?.bonus);
+    this.text(X + 330, 346, `BONUS: ${bonusText(job.bonus)}${rec?.bonus ? '  DONE' : `  +${money(Math.round((job.pay * BONUS_PAY) / 10) * 10)}`}`, 11, rec?.bonus ? '#60ff90' : Colors.yellow);
 
-    if (rec) this.text(X + 16, 350, `BEST: ${rec.medal.toUpperCase()}  ${rec.score.toLocaleString('en-US')} PTS  (CLEARED ${rec.count}X)`, 13, '#60ff90');
+    if (rec) this.text(X + 16, 380, `BEST: ${rec.medal.toUpperCase()}  ${rec.score.toLocaleString('en-US')} PTS  (CLEARED ${rec.count}X)`, 13, '#60ff90');
     const msg = this.notice || (st.state === 'available' ? 'READY' : st.reason);
-    this.text(X + 16, 384, msg, 14, st.state === 'available' && !this.notice ? '#60ff90' : '#ff9a4a');
+    this.text(X + 16, 402, msg, 14, st.state === 'available' && !this.notice ? '#60ff90' : '#ff9a4a');
 
-    this.button(X + 110, 456, 'START JOB', () => void this.start(), st.state === 'available', 0.75);
+    this.button(X + 110, 456, c.rival ? 'RACE!' : 'START JOB', () => void this.start(), st.state === 'available', 0.75);
     this.button(X + 300, 456, 'GARAGE', () => this.scene.start(SceneKeys.Garage), true, 0.75);
     this.button(X + 490, 456, 'BACK', () => this.back(), true, 0.75);
-    this.text(16, 520, 'UP/DOWN job   ENTER start   G garage   ESC back', 11, Colors.grey, false);
+    this.text(16, 516, 'LEFT/RIGHT chapter   UP/DOWN job   ENTER start   G garage   ESC back', 11, Colors.grey, false);
+  }
+
+  /** The bonus-goal star: gold once earned. */
+  private star(x: number, y: number, earned: boolean): void {
+    this.view.add(this.add.star(x, y, 5, 4, 8, earned ? 0xffd23f : 0x1c1a2c).setStrokeStyle(1, earned ? 0xffffff : 0x555566));
   }
 }

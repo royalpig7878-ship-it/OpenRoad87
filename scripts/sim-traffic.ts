@@ -1,5 +1,6 @@
 // Headless checks of the traffic system. Run: npm run sim:traffic (also part of npm run test:sim)
-import { TrafficManager, PlayerSample, TrafficCar, forMirror } from '../src/traffic/TrafficManager';
+import { REAR_BLINKERS, FRONT_BLINKERS, blinkerLit } from '../src/traffic/Blinkers';
+import { SIGNAL_LEAD, TrafficManager, PlayerSample, TrafficCar, forMirror } from '../src/traffic/TrafficManager';
 import { DIFFICULTY, TRAFFIC_TYPES, difficultyForLevel, UNITS_PER_METRE, PLAYER_LENGTH_M } from '../src/traffic/TrafficData';
 import { WORLD_UNITS_PER_KPH } from '../src/systems/DrivingModel';
 
@@ -285,6 +286,61 @@ console.log('--- weaving: cutting in ahead of cars behind you ---');
   check('further back it shows smaller (distance from your back bumper)', back.length === 1 && Math.abs(back[0].distance / UNITS_PER_METRE - 10.3) < 0.1);
 }
 
+console.log('--- rolling road blocks ---');
+{
+  // Three sedans side by side at the same speed, player stuck behind: a gap must open.
+  const opensAfter = (d: typeof DIFFICULTY.easy) => {
+    const m = make(31, { ...d, density: 0.01, laneChangeChance: 0 });
+    m.cars.forEach((c) => (c.active = false));
+    const p: PlayerSample = { position: 50000, playerX: 0, speedKph: 90 };
+    const wall = [0, 1, 2].map((l) => { const c = m.cars[l]; c.active = true; c.type = TRAFFIC_TYPES[0]; c.x = c.targetX = m.laneX(l); c.z = p.position + 5000 + l * 100; c.speedKph = c.cruiseKph = 90; c.laneCooldown = 999; return c; });
+    for (let t = 0; t < 20; t += DT) {
+      p.position += p.speedKph * WORLD_UNITS_PER_KPH * DT;
+      m.update(DT, p);
+      m.cars.forEach((c) => { if (!wall.includes(c)) c.active = false; });
+      const r = wall.map((c) => m.rel(c.z, p.position));
+      if (Math.max(...r) - Math.min(...r) > 4000) return t;
+    }
+    return 99;
+  };
+  const e = opensAfter(DIFFICULTY.easy), x = opensAfter(DIFFICULTY.extreme);
+  check('three cars abreast open a gap instead of blocking the road', e < 6 && x < 10, `(easy ${e.toFixed(1)} s, extreme ${x.toFixed(1)} s)`);
+  check('and take longer to on harder traffic', x > e);
+  check('busier traffic levels are never faster (faster cars are easier to pass)', DIFFICULTY.extreme.speedMult <= DIFFICULTY.hard.speedMult && DIFFICULTY.hard.speedMult <= DIFFICULTY.normal.speedMult);
+}
+
+console.log('--- turn signals ---');
+{
+  let changes = 0, unsignalled = 0, dropped = 0, stuck = 0;
+  for (const seed of [41, 42, 43]) {
+    const m = make(seed, DIFFICULTY.hard);
+    const p: PlayerSample = { position: 0, playerX: 0, speedKph: 110 };
+    const was = new Map<number, { target: number; on: number; signal: number }>();
+    for (let t = 0; t < 120; t += DT) {
+      p.position = (p.position + p.speedKph * WORLD_UNITS_PER_KPH * DT) % TRACK;
+      const hit = new Set(m.update(DT, p).hits.map((h) => h.car.id));
+      for (const c of m.cars) {
+        const w = was.get(c.id);
+        if (!c.active || hit.has(c.id)) { was.delete(c.id); continue; }
+        const sig = c.signal ?? 0;
+        if (w && c.targetX !== w.target && Math.abs(c.x - c.targetX) > 0.5) {
+          changes++;
+          if (sig !== Math.sign(c.targetX - w.target) || w.signal !== sig || w.on < SIGNAL_LEAD - 2 * DT) unsignalled++;
+        }
+        if (Math.abs(c.targetX - c.x) > 0.15 && w && w.signal !== 0 && sig === 0) dropped++;
+        const on = sig !== 0 && w?.signal === sig ? w.on + DT : 0;
+        if (on > 5) stuck++;
+        was.set(c.id, { target: c.targetX, on, signal: sig });
+      }
+    }
+  }
+  check('cars signal the right way for a second before every lane change', changes > 20 && unsignalled === 0, `(${changes} changes, ${unsignalled} unsignalled)`);
+  check('the signal stays on until they are across, then goes off', dropped === 0 && stuck === 0, `(${dropped} dropped, ${stuck} stuck)`);
+  check('every vehicle has blinkers front and back', TRAFFIC_TYPES.every((ty) => REAR_BLINKERS[ty.texture] && FRONT_BLINKERS[ty.texture.replace('_back', '_front')]));
+  const lit = Array.from({ length: 60 }, (_, i) => blinkerLit(i / 30, 3));
+  check('blinkers flash', lit.includes(true) && lit.includes(false));
+}
+
 console.log('--- rear mirror feed ---');
 {
   const m = make(13, { ...DIFFICULTY.easy, density: 0.01 });
@@ -304,8 +360,22 @@ console.log('--- car beside you (blind spot lamp) ---');
   check('empty road: nothing beside', !m.carBeside(p, -1) && !m.carBeside(p, 1));
   put(a, m.laneX(0), 0, 100);
   check('a car alongside on the left lights the left only', m.carBeside(p, -1) && !m.carBeside(p, 1));
-  put(a, m.laneX(0), -6 * UNITS_PER_METRE, 100);
-  check('a car just behind (blind spot) counts', m.carBeside(p, -1));
+  put(a, m.laneX(0), -4 * UNITS_PER_METRE, 100);
+  check('a car with its nose beside your back door counts', m.carBeside(p, -1));
+  // Handover: as each vehicle goes by, it is always in the windshield (2 m or more ahead), the lamp or the mirror,
+  // and the lamp overlaps the other two only briefly.
+  for (const type of TRAFFIC_TYPES) {
+    let gap = 0, early = 0, late = 0;
+    for (let rel = 15; rel > -25; rel -= 0.05) {
+      put(a, m.laneX(0), rel * UNITS_PER_METRE, 100);
+      a.type = type;
+      const lamp = m.carBeside(p, -1), mirror = forMirror(m.rearCars(p)).length > 0, glass = rel > 3;
+      if (!lamp && !mirror && !glass && rel > -15) gap += 0.05;
+      if (lamp && glass) early += 0.05;
+      if (lamp && mirror) late += 0.05;
+    }
+    check(`${type.name}: windshield, lamp, mirror hand over without gaps or long overlaps`, gap < 0.06 && early < 1 && late > 0.2 && late < 1, `(gap ${gap.toFixed(1)} m, lamp early ${early.toFixed(1)} m, late ${late.toFixed(1)} m)`);
+  }
   put(a, m.laneX(0), -30 * UNITS_PER_METRE, 100);
   check('a car 30 m back does not', !m.carBeside(p, -1));
   put(a, m.laneX(0), 3 * UNITS_PER_METRE, 100);

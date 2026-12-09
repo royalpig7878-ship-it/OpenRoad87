@@ -3,8 +3,14 @@ import { readFileSync } from 'node:fs';
 import { ENVIRONMENTS, allSceneryTextures } from '../src/road/environments/Environments';
 import { SceneryArt } from '../src/road/environments/EnvironmentTypes';
 import { TRANSITION_SEGMENTS, applyPalettes, blendAt, buildWorld } from '../src/road/environments/WorldBuilder';
-import { minLateral } from '../src/road/environments/SceneryPlacer';
+import { APPROACH_OFFSET_M, OVERPASS_ART, approachDrop, isOverpass } from '../src/road/Overpass';
+import { OVERPASS_CLEAR_SEGMENTS, hidesOverpass, minLateral } from '../src/road/environments/SceneryPlacer';
+import { COVER_EDGE, drawGrass, drawGrid, drawSandDetail, shadeColor } from '../src/road/GroundCover';
+import { wetColor } from '../src/road/WetRoad';
 import { DEFAULT_ROAD_CONFIG } from '../src/road/TestTrack';
+import { Rng } from '../src/traffic/Rng';
+import { DynamicWeather, WEATHER_KINDS, WeatherKind } from '../src/systems/DynamicWeather';
+import { WiperMotor, wiped, wiperReaches } from '../src/UI/Wipers';
 import { lerpWeather, weatherForTime } from '../src/road/WeatherRenderer';
 
 let failures = 0;
@@ -17,6 +23,7 @@ const check = (name: string, ok: boolean, detail = '') => {
 const meta = JSON.parse(readFileSync('public/assets/scenery/scenery.json', 'utf8')) as { assets: Record<string, { w: number; h: number; pxPerMetre: number | null }> };
 const art: Record<string, SceneryArt> = {};
 for (const [k, a] of Object.entries(meta.assets)) if (a.pxPerMetre) art[k] = { w: a.w, h: a.h, pxPerMetre: a.pxPerMetre };
+Object.assign(art, OVERPASS_ART);
 const cfg = DEFAULT_ROAD_CONFIG;
 
 console.log('--- assets referenced by environments exist ---');
@@ -47,10 +54,36 @@ for (const env of ENVIRONMENTS) {
   check(`${env.name}: builds a road`, w.segments.length > 300, `(${w.segments.length} segments)`);
   check(`${env.name}: road ends at height 0 (chains cleanly)`, Math.abs(last.p2.world.y) < 1, `(y=${last.p2.world.y.toFixed(1)})`);
   check(`${env.name}: has scenery`, items > w.segments.length * 0.15, `(${items} objects, ${(items / w.segments.length).toFixed(2)} per segment)`);
-  const onRoad = w.segments.flatMap((s) => s.scenery).filter((it) => it.texture !== 'road_bridge' && Math.abs(it.x) < 1.7); // overpasses span the road on purpose
+  const onRoad = w.segments.flatMap((s) => s.scenery).filter((it) => !isOverpass(it.texture) && Math.abs(it.x) < 1.7); // overpasses span the road on purpose
   check(`${env.name}: nothing placed on the road`, onRoad.length === 0, `(${onRoad.length} too close)`);
-  const wide = w.segments.flatMap((s) => s.scenery).filter((it) => it.texture !== 'road_bridge' && Math.abs(it.x) < minLateral(art[it.texture], it.scale, cfg) - 1e-6);
+  const wide = w.segments.flatMap((s) => s.scenery).filter((it) => !isOverpass(it.texture) && Math.abs(it.x) < minLateral(art[it.texture], it.scale, cfg) - 1e-6);
   check(`${env.name}: wide objects kept clear of the road`, wide.length === 0);
+}
+
+console.log('--- random roads ---');
+{
+  const shape = (w: ReturnType<typeof buildWorld>) => w.segments.slice(0, 1200).map((s) => `${s.curve.toFixed(1)}/${s.p2.world.y.toFixed(0)}`).join();
+  for (const env of ENVIRONMENTS) {
+    const seen = new Set<string>();
+    let ok = true, steep = 0, high = 0, bend = 0, flip = 0, shortest = 1e9, build = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const t0 = performance.now();
+      const w = buildWorld(cfg, [env], art, seed * 7919);
+      build = Math.max(build, performance.now() - t0);
+      seen.add(shape(w));
+      shortest = Math.min(shortest, w.segments.length);
+      const n = w.segments.length;
+      w.segments.forEach((s, i) => {
+        steep = Math.max(steep, Math.abs(s.p2.world.y - s.p1.world.y) / 200);
+        high = Math.max(high, Math.abs(s.p2.world.y) / 200);
+        bend = Math.max(bend, Math.abs(s.curve));
+        flip = Math.max(flip, Math.abs(s.curve - w.segments[(i + 1) % n].curve));
+        if (Math.abs(s.p2.world.y - w.segments[(i + 1) % n].p1.world.y) > 0.01) ok = false;
+      });
+    }
+    check(`${env.name}: 30 drives give 30 different roads`, seen.size === 30, `(slowest build ${build.toFixed(0)} ms)`);
+    check(`${env.name}: every one is sound (joined up, not too steep or sharp, longer than any race)`, ok && steep < 0.45 && high < 40 && bend <= 9 && flip < 1.5 && shortest * 200 > 6000 * 162, `(steepest ${steep.toFixed(2)}, highest ${high.toFixed(0)}, bend ${bend}, jump ${flip.toFixed(2)}, ${shortest} segments)`);
+  }
 }
 
 console.log('--- scenery determinism and limits ---');
@@ -113,6 +146,53 @@ console.log('--- polish: bridges, one-sided barriers, weather ---');
 {
   const w = buildWorld(cfg, ENVIRONMENTS, art);
   const bridges = w.segments.map((s, i) => ({ s, i })).filter(({ s }) => s.scenery.some((it) => it.texture === 'road_bridge'));
+  // Street lights: matching pairs facing the road, and not packed in. The sea side of the coast has no land plants.
+  const itemsOf = (id: string) => { const i = ENVIRONMENTS.findIndex((e) => e.id === id); const z = w.zones[i]; return { n: z.end - z.start, segs: w.segments.slice(z.start, z.end) }; };
+  for (const [id, re] of [['neon', /^synth_pylon/], ['night', /^road_lamppost/]] as const) {
+    const { n, segs } = itemsOf(id);
+    const rows = segs.map((s) => s.scenery.filter((it) => re.test(it.texture))).filter((r) => r.length > 0);
+    check(`${id}: street lights stand in pairs facing the road`, rows.length > 5 && rows.every((r) => r.length === 2 && r[0].texture === r[1].texture && r.every((it) => !!it.flip === it.x > 0)));
+    check(`${id}: street lights are not packed in`, rows.length <= n / 20, `(${rows.length} pairs in ${n} segments)`);
+  }
+  const neonSpikes = itemsOf('neon').segs.flatMap((s) => s.scenery).filter((it) => it.texture === 'synth_crystals').length;
+  check('neon: cone-like crystals are rare', neonSpikes <= itemsOf('neon').n / 30, `(${neonSpikes})`);
+  check('coast: no land plants or umbrellas in the sea', itemsOf('coastal').segs.flatMap((s) => s.scenery).every((it) => it.x > 0 || !/dune|umbrella|palm|cliff/.test(it.texture)));
+  check('every overpass has a bank and a joining road on both sides, meeting the bridge', bridges.every(({ s }) => ['overpass_bank', 'overpass_road'].every((k) => {
+    const parts = s.scenery.filter((it) => it.texture === k);
+    const inner = parts.map((it) => (Math.abs(it.x) * cfg.roadWidth) / 381 - art[k].w / art[k].pxPerMetre / 2);
+    return parts.length === 2 && parts[0].x === -parts[1].x && parts.every((it) => !!it.flip === it.x < 0) && inner.every((m) => Math.abs(m - art.road_bridge.w / art.road_bridge.pxPerMetre / 2) < 0.3);
+  })));
+  check('nothing tall hides an overpass from the road', bridges.every(({ i }) => w.segments.slice(Math.max(0, i - OVERPASS_CLEAR_SEGMENTS), i + 1).every((s) => s.scenery.every((it) => !hidesOverpass(it, art)))));
+  check('the joining road starts level and runs down to the ground', approachDrop(0) === 0 && approachDrop(767) >= 110 && APPROACH_OFFSET_M > 30);
+  // Ground cover: grass levels get blades, and none of it is drawn on the road.
+  const coverOf = (id: string) => new Set(w.segments.filter((s) => w.zones[s.zone].env.id === id).map((s) => s.cover));
+  check('every level has its own ground: grass, desert, beach or neon grid', ['mountain', 'forest', 'country', 'night'].every((id) => [...coverOf(id)].join() === 'grass') && [...coverOf('desert')].join() === 'desert' && [...coverOf('coastal')].join() === 'beach' && [...coverOf('neon')].join() === 'grid');
+  {
+    let tris = 0, onRoad = 0;
+    const g = { fillStyle: () => g, fillTriangle: (x1: number, _y1: number, x2: number) => { tris++; if (Math.abs((x1 + x2) / 2 - 480) < 60 * COVER_EDGE * 0.98) onRoad++; return g; } };
+    const pt = (y: number, sw: number) => ({ screen: { x: 480, y, w: sw, scale: 0 } });
+    for (let i = 0; i < 64; i++) drawGrass(g as never, { index: i, band: 0, fog: 0, cover: 'grass', p1: pt(250, 62), p2: pt(248, 60) } as never, ENVIRONMENTS[0].palette, 30, 1, 960, 310);
+    check('blades are drawn beside the road, never on it', tris > 500 && onRoad === 0, `(${tris} triangles, ${onRoad} on the road)`);
+    for (const id of ['desert', 'coastal', 'neon']) {
+      const env = ENVIRONMENTS.find((e) => e.id === id)!;
+      let shapes = 0, over = 0;
+      const inside = (x: number) => Math.abs(x - 480) < 60 * COVER_EDGE * 0.93;
+      const fg = {
+        fillStyle: () => fg,
+        fillRect: (x: number, _y: number, wd: number) => { shapes++; if (inside(x + wd / 2) && wd < 400) over++; return fg; },
+        fillTriangle: (a: number, _b: number, c: number, _d: number, e: number) => { shapes++; if (inside((a + c + e) / 3)) over++; return fg; },
+      };
+      for (let i = 0; i < 64; i++) {
+        const seg = { index: i, band: 0, fog: 0, cover: env.cover, p1: pt(250, 62), p2: pt(248, 60) } as never;
+        drawSandDetail(fg as never, seg, env.palette, 30, 1, 960, 310);
+        drawGrid(fg as never, seg, env.palette, 30, 1, 960);
+      }
+      check(`${id}: ground detail is drawn, all of it off the road`, shapes > 300 && over === 0, `(${shapes} shapes, ${over} on the road)`);
+    }
+    const lum = (c: number) => ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255);
+    check('a wet road is darker near you and shinier far away; a dry one is unchanged', lum(wetColor(0x5a5d66, 0xd0e0f0, 1, 0)) < lum(0x5a5d66) && lum(wetColor(0x5a5d66, 0xd0e0f0, 1, 90)) > lum(wetColor(0x5a5d66, 0xd0e0f0, 1, 0)) && wetColor(0x5a5d66, 0xd0e0f0, 0, 50) === 0x5a5d66);
+    check('shading never overflows a colour channel', shadeColor(0xf0f0f0, 1.5) === 0xffffff && shadeColor(0x808080, 0.5) === 0x404040);
+  }
   check('overpasses exist', bridges.length >= 5, `(${bridges.length})`);
   check('overpasses stand on the centre line', bridges.every(({ s }) => s.scenery.filter((it) => it.texture === 'road_bridge').every((it) => it.x === 0)));
   const envsWithBridges = new Set(bridges.map(({ s }) => w.zones[s.zone].env.id));
@@ -128,6 +208,47 @@ console.log('--- polish: bridges, one-sided barriers, weather ---');
   check('storms bring rain and fog, other times none', storm.rain === 1 && storm.fog > 0 && day.rain === 0 && day.fog === 0);
   const mid = lerpWeather(day, storm, 0.5);
   check('weather blends across a boundary', Math.abs(mid.rain - 0.5) < 1e-9);
+}
+
+console.log('--- dynamic weather and wipers ---');
+{
+  const DT = 1 / 60;
+  let wet = 0, total = 0, jump = 0, sunny = 0, changes = 0, drives = 0;
+  const seen = new Set<WeatherKind>();
+  for (let seed = 1; seed <= 40; seed++) {
+    const rng = new Rng(seed);
+    const w = new DynamicWeather('forest', () => rng.next());
+    let kind = w.kind, rain = w.rain, gloom = w.gloom, changed = false;
+    for (let t = 0; t < 180; t += DT) {
+      w.update(DT, 'forest');
+      seen.add(w.kind);
+      if (w.kind !== kind) { changes++; changed = true; kind = w.kind; }
+      jump = Math.max(jump, Math.abs(w.rain - rain), Math.abs(w.gloom - gloom));
+      rain = w.rain; gloom = w.gloom;
+      total++;
+      if (rain > 0.05) wet++;
+      if (rain > 0.05 && gloom < 0.25) sunny++;
+    }
+    if (changed) drives++;
+  }
+  check('every kind of weather turns up', seen.size === Object.keys(WEATHER_KINDS).length, `(${[...seen].join(', ')})`);
+  check('the weather changes during a three-minute drive', drives === 40, `(${(changes / 40).toFixed(1)} changes a drive)`);
+  check('it rains some of the time, not most of it', wet / total > 0.15 && wet / total < 0.65, `(${Math.round((wet / total) * 100)}% wet in the forest)`);
+  check('weather ramps instead of jumping', jump < 0.005, `(largest step ${jump.toFixed(4)})`);
+  check('it never rains from a clear sky', sunny === 0);
+  const wetIn = (id: string) => { let n = 0; for (let s = 1; s <= 60; s++) { const r = new Rng(s); const w = new DynamicWeather(id, () => r.next()); for (let t = 0; t < 180; t += 0.1) { w.update(0.1, id); if (w.rain > 0.05) n++; } } return n; };
+  check('the desert is drier than the forest', wetIn('desert') < wetIn('forest'));
+
+  const sweeps = (rain: number, drops: number) => { const m = new WiperMotor(); let n = 0; for (let t = 0; t < 20; t += DT) if (m.update(DT, rain, drops)) n++; return n; };
+  check('wipers stay parked when dry', sweeps(0, 0) === 0);
+  check('wipers run by themselves, faster in heavier rain', sweeps(0.3, 20) > 3 && sweeps(0.65, 20) > sweeps(0.3, 20) && sweeps(1, 20) > sweeps(0.65, 20), `(in 20 s: drizzle ${sweeps(0.3, 20)}, rain ${sweeps(0.65, 20)}, storm ${sweeps(1, 20)})`);
+  const m = new WiperMotor();
+  for (let t = 0; t < 1.5; t += DT) m.update(DT, 1, 20);
+  for (let t = 0; t < 3; t += DT) m.update(DT, 0, 0);
+  check('wipers finish the sweep and park when the rain stops', !m.running && m.position === 0);
+  let missed = 0;
+  for (let x = 20; x < 940; x += 20) for (let y = 40; y < 300; y += 20) if (wiperReaches(x, y) && !Array.from({ length: 40 }, (_, i) => wiped(x, y, i / 40, (i + 1) / 40)).some(Boolean)) missed++;
+  check('a sweep clears everything in reach, including the road ahead', missed === 0 && wiperReaches(480, 250));
 }
 
 console.log(failures === 0 ? '\nALL WORLD CHECKS PASSED' : `\n${failures} WORLD CHECK(S) FAILED`);

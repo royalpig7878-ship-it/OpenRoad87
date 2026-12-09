@@ -3,7 +3,8 @@ import { UNITS_PER_METRE } from '../traffic/TrafficData';
 import { RoadRenderer } from './RoadRenderer';
 import { RoadConfig } from './RoadTypes';
 import { SceneryArt } from './environments/EnvironmentTypes';
-import { TIME_TINT } from './TimeTint';
+import { skyTint } from './TimeTint';
+import { OVERPASS_BANK, isOverpass } from './Overpass';
 import { scale2xRows } from './PixelUpscale';
 
 /**
@@ -43,6 +44,10 @@ export function sceneryTexturePath(key: string): string {
  * (so a full pool drops the farthest), scaled by real metres, hidden below hill crests and faded by fog.
  */
 const NO_RAIL: number[] = [];
+/** Art with its own lights (lit windows, lamps): darkened less at night, or the lights look switched off. */
+const LIT_ART = new Set(['road_lamppost', 'road_toll_booth', 'night_building', 'night_warehouse', 'night_billboard']);
+const LIT_TINT = 0xb4b8d4;
+const NEON_BRIDGE_TINT = 0x6a4c9c;
 /** Objects further than this many segments ahead are not clipped by rails (see update). */
 const RAIL_CLIP_SEGMENTS = 60;
 const RAIL_CLIP_FADE = 20;
@@ -85,6 +90,8 @@ export class SceneryRenderer {
   private railL: number[] = [];
   private railR: number[] = [];
   private tint = 0xffffff;
+  private night = false;
+  private neon = false;
   /** Most sprites drawn per frame (lowered on slow devices). */
   poolLimit = Infinity;
   /** Number of sprites drawn on the last frame (for debug output and tests). */
@@ -108,8 +115,11 @@ export class SceneryRenderer {
     for (let i = 0; i < poolSize; i++) this.sprites.push(scene.add.image(0, 0, any).setVisible(false).setDepth(baseDepth));
   }
 
-  setTimeOfDay(t: string): void {
-    this.tint = TIME_TINT[t] ?? 0xffffff;
+  /** `neon`: the synth city, whose art keeps its own colours (only shared road art, like overpasses, is tinted). */
+  setTimeOfDay(t: string, neon = false, gloom = 0): void {
+    this.neon = neon;
+    this.tint = skyTint(t, gloom);
+    this.night = t === 'night';
   }
 
   /**
@@ -234,7 +244,7 @@ export class SceneryRenderer {
 
         // Hidden below the nearest hill crest, and below any nearer rail top passing in front of it.
         let clipY = seg.clip;
-        const rail = item.x < -1.2 ? railL : item.x > 1.2 ? railR : NO_RAIL; // overpasses span the road: never clipped
+        const rail = isOverpass(item.texture) ? NO_RAIL : item.x < -1.2 ? railL : item.x > 1.2 ? railR : NO_RAIL; // overpasses span the road: never clipped
         // Near the horizon the rail is only a few pixels tall and screen rows round off, so clipping there flickered
         // more than it helped: only objects within RAIL_CLIP_SEGMENTS are cut by rails in front of them.
         // The cut fades in over RAIL_CLIP_FADE segments so an object does not pop as it comes into range.
@@ -250,12 +260,15 @@ export class SceneryRenderer {
         spr.setTexture(f === 4 ? item.texture + HD_SUFFIX : f === 2 ? item.texture + '@2x' : item.texture);
         spr.setOrigin(0.5, 1);
         spr.setScale(k / f);
+        spr.setFlipX(!!item.flip);
         spr.setPosition(Math.round(x), Math.round(p.y) + jolt);
         // Objects that get very close dissolve rather than looming as huge blocky pixels.
-        const close = k > 4 && item.texture !== 'road_bridge' ? Math.max(0, 1 - (k - 4) / 2) : 1; // overpasses stay solid as you pass under
-        spr.setAlpha((1 - 0.9 * seg.fog * seg.fog) * close);
-        spr.setTint(this.tint);
-        spr.setDepth(this.baseDepth + 1 - n / drawDistance);
+        const close = k > 4 && !isOverpass(item.texture) ? Math.max(0, 1 - (k - 4) / 2) : 1; // overpasses stay solid as you pass under
+        // Overpasses fade in later than the rest: they are big enough that things behind showed through them.
+        spr.setAlpha((1 - 0.9 * seg.fog ** (isOverpass(item.texture) ? 8 : 2)) * close);
+        spr.setTint(item.texture === OVERPASS_BANK ? seg.palette?.grass[1] ?? this.tint : this.neon && isOverpass(item.texture) ? NEON_BRIDGE_TINT : this.night && LIT_ART.has(item.texture) ? LIT_TINT : this.tint);
+        // Objects at the same distance stack in the order they are listed (the tiny step keeps that order fixed).
+        spr.setDepth(this.baseDepth + 1 - n / drawDistance + used * 1e-6);
         if (rows >= art.h) spr.setCrop();
         // Crop to the exact line (not whole art rows): rounding up to rows made the cut-off flick one row up and
         // down as the road moved, which showed as a shimmer along rails and hill crests.

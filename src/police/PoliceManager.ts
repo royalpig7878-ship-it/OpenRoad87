@@ -139,8 +139,9 @@ export class PoliceManager {
     }
   }
 
-  setLevel(id: number): void {
-    this.level = getPoliceLevel(id);
+  /** `tune` overrides parts of the level (chase jobs use slower cruisers than free drive). */
+  setLevel(id: number, tune: Partial<PoliceLevel> = {}): void {
+    this.level = { ...getPoliceLevel(id), ...tune };
   }
 
   cycleLevel(): number {
@@ -590,7 +591,7 @@ export class PoliceManager {
   // ---------------------------------------------------------------- mirror
 
   /** Cruisers behind the player within mirror range, for the rear-view mirror (with flashing lights). */
-  rearView(player: PlayerSample, range = 6500): { distance: number; x: number; color: number; lights: boolean; texture: string; widthM: number }[] {
+  rearView(player: PlayerSample, range = 8800): { distance: number; x: number; color: number; lights: boolean; texture: string; widthM: number }[] {
     const out: { distance: number; x: number; color: number; lights: boolean; texture: string; widthM: number }[] = [];
     for (const u of this.units) {
       if (!u.active) continue;

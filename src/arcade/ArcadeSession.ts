@@ -3,6 +3,11 @@ import { ChallengeDef, Medal } from './Challenges';
 /** World units per metre driven (the road renderer moves 45 units per km/h per second = 162 per metre). */
 export const UNITS_PER_METRE_DRIVEN = 162;
 export const COUNTDOWN_SECONDS = 3;
+/** Police challenges: the chase begins once the player reaches this speed, or after this many seconds. */
+export const PURSUIT_START_KPH = 120;
+export const PURSUIT_START_S = 10;
+/** High-speed challenges: the meter only starts draining once the player has reached the speed, or after this long. */
+export const SPEED_GRACE_S = 25;
 
 /** What the drive scene reports to the session each frame (cumulative counters). */
 export interface ArcadeFrame {
@@ -17,9 +22,11 @@ export interface ArcadeFrame {
   busted: boolean;
   /** The engine blew up (redlined until it gave out). */
   engineBlown?: boolean;
+  /** Rival races: metres the rival has covered. */
+  rivalM?: number;
 }
 
-export type Outcome = 'complete' | 'time_up' | 'wrecked' | 'out_of_fuel' | 'engine_blown' | 'busted' | 'speed_lost' | 'escaped';
+export type Outcome = 'complete' | 'time_up' | 'wrecked' | 'out_of_fuel' | 'engine_blown' | 'busted' | 'speed_lost' | 'escaped' | 'beaten';
 
 export interface ScoreLine {
   label: string;
@@ -40,6 +47,8 @@ export interface ArcadeResult {
   crashes: number;
   escapes: number;
   medal: Medal;
+  /** Fastest speed reached, km/h. */
+  topKph?: number;
 }
 
 export interface ArcadeEvents {
@@ -48,15 +57,18 @@ export interface ArcadeEvents {
   finished: boolean;
   /** Warning that the speed meter is low or time is nearly out. */
   warning: boolean;
+  /** Police challenges: the chase begins now (once the player is up to speed, see PURSUIT_START_KPH). */
+  pursuit: boolean;
 }
 
 /** Points per unit for each part of the score. */
 export const SCORE = {
   perMetre: 0.5,
   perSpeedPoint: 0.2, // per km/h above 100, per second
-  perNearMiss: 250,
+  perNearMiss: 100,
   perCheckpoint: 1500,
   perSecondLeft: 80,
+  perSecondLeftEscape: 40,
   perEscape: 4000,
   perCrash: -400,
 };
@@ -74,6 +86,8 @@ export class ArcadeSession {
   elapsed = 0;
   timeLeft: number;
   distanceM = 0;
+  rivalM = 0;
+  topKph = 0;
   checkpoints = 0;
   /** Distance (m) at which the next checkpoint or the finish gate stands. */
   nextGateM: number | null;
@@ -89,6 +103,8 @@ export class ArcadeSession {
   private escapesNow = 0;
   private started = false;
   private warnedTime = false;
+  private speedArmed = false;
+  private pursuitBegun = false;
 
   constructor(readonly def: ChallengeDef) {
     this.timeLeft = def.timeLimit;
@@ -106,7 +122,7 @@ export class ArcadeSession {
   }
 
   private computeScore(): { total: number; lines: ScoreLine[] } {
-    const timeBonus = this.def.kind === 'time_trial' && this.result?.success ? this.timeLeft * SCORE.perSecondLeft : this.def.kind === 'survival' && this.result?.success ? this.timeLeft * SCORE.perSecondLeft * 0.5 : 0;
+    const timeBonus = this.def.kind === 'time_trial' && this.result?.success ? this.timeLeft * SCORE.perSecondLeft : this.def.kind === 'survival' && this.result?.success ? this.timeLeft * SCORE.perSecondLeft * 0.5 : this.def.kind === 'police_escape' && this.result?.success ? this.timeLeft * SCORE.perSecondLeftEscape : 0;
     const nearMult = this.def.kind === 'survival' ? 2 : 1;
     const lines: ScoreLine[] = [
       { label: 'DISTANCE', value: Math.round(this.distanceM * SCORE.perMetre) },
@@ -123,10 +139,11 @@ export class ArcadeSession {
   /** Advance one frame. Returns what happened so the scene can react (popups, gates, results). */
   update(dtRaw: number, f: ArcadeFrame): ArcadeEvents {
     const dt = Math.min(0.05, Math.max(0, dtRaw));
-    const ev: ArcadeEvents = { go: false, checkpoint: false, finished: false, warning: false };
+    const ev: ArcadeEvents = { go: false, checkpoint: false, finished: false, warning: false, pursuit: false };
     if (this.phase === 'finished') return ev;
 
     if (this.phase === 'countdown') {
+      this.rivalM = f.rivalM ?? 0;
       if (!this.started) {
         // Counters start from whatever the scene has already seen.
         this.nearMissBase = f.nearMisses;
@@ -144,6 +161,8 @@ export class ArcadeSession {
 
     this.elapsed += dt;
     this.timeLeft -= dt;
+    this.topKph = Math.max(this.topKph, f.speedKph);
+    this.rivalM = f.rivalM ?? 0;
     this.distanceM += (Math.max(0, f.speedKph) / 3.6) * dt;
     this.speedPoints += Math.max(0, f.speedKph - 100) * SCORE.perSpeedPoint * dt;
     this.nearMissesNow = f.nearMisses - this.nearMissBase;
@@ -162,8 +181,20 @@ export class ArcadeSession {
       ev.checkpoint = true;
     }
 
-    // High-speed meter.
-    if (this.def.speed) {
+    if (this.def.rival && this.def.targetM !== undefined && this.rivalM >= this.def.targetM) {
+      this.finish('beaten', false, ev);
+      return ev;
+    }
+
+    // The chase starts once the player is moving (it used to start at GO, with the cruiser already at speed).
+    if (this.def.police?.startPursuit && !this.pursuitBegun && (f.speedKph >= PURSUIT_START_KPH || this.elapsed >= PURSUIT_START_S)) {
+      this.pursuitBegun = true;
+      ev.pursuit = true;
+    }
+
+    // High-speed meter. It waits until the player first reaches the speed, so a standing start is not a loss.
+    if (this.def.speed && !this.speedArmed && (f.speedKph >= this.def.speed.minKph || this.elapsed >= SPEED_GRACE_S)) this.speedArmed = true;
+    if (this.def.speed && this.speedArmed) {
       const slow = f.speedKph < this.def.speed.minKph;
       this.speedMeter = Math.min(this.def.speed.meterS, Math.max(0, this.speedMeter + (slow ? -dt : dt * 0.5)));
       if (this.speedMeter < 2.5 && slow) ev.warning = true;
@@ -217,10 +248,15 @@ export class ArcadeSession {
     this.phase = 'finished';
     ev.finished = true;
     // Provisional result so the time bonus can see `success`.
-    this.result = { challengeId: this.def.id, outcome, success, score: 0, lines: [], timeS: this.elapsed, distanceM: this.distanceM, checkpoints: this.checkpoints, nearMisses: this.nearMissesNow, crashes: this.crashesNow, escapes: this.escapesNow, medal: 'none' };
+    this.result = { challengeId: this.def.id, outcome, success, score: 0, lines: [], timeS: this.elapsed, distanceM: this.distanceM, checkpoints: this.checkpoints, nearMisses: this.nearMissesNow, crashes: this.crashesNow, escapes: this.escapesNow, medal: 'none', topKph: this.topKph };
     const { total, lines } = this.computeScore();
     this.result.score = Math.round(total);
     this.result.lines = lines;
-    this.result.medal = success ? medalFor(this.def, this.result.score) : 'none';
+    let medal = success ? medalFor(this.def, this.result.score) : 'none';
+    // Meeting the stated goal (reach the finish, get away, last the distance) is always worth at least bronze.
+    const k = this.def.kind;
+    const metGoal = success && (k === 'time_trial' || k === 'police_escape' || ((k === 'survival' || k === 'high_speed') && outcome === 'time_up'));
+    if (metGoal && medal === 'none') medal = 'bronze';
+    this.result.medal = medal;
   }
 }

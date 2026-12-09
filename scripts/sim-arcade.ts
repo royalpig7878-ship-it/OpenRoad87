@@ -1,6 +1,7 @@
 // Headless checks of arcade challenges: rules, scoring, medals and high scores.
-import { ArcadeFrame, ArcadeSession, COUNTDOWN_SECONDS, SCORE, UNITS_PER_METRE_DRIVEN, medalFor } from '../src/arcade/ArcadeSession';
-import { CHALLENGES, getChallenge } from '../src/arcade/Challenges';
+import { ArcadeFrame, ArcadeSession, COUNTDOWN_SECONDS, PURSUIT_START_KPH, SCORE, UNITS_PER_METRE_DRIVEN, medalFor } from '../src/arcade/ArcadeSession';
+import { CHALLENGES, ChallengeDef, getChallenge } from '../src/arcade/Challenges';
+import { JOBS } from '../src/career/Jobs';
 import { createProfile, bestScore, deserializeProfile, recordScore, serializeProfile } from '../src/economy/Profile';
 import { WORLD_UNITS_PER_KPH } from '../src/systems/DrivingModel';
 
@@ -128,6 +129,34 @@ console.log('--- medals and challenge data ---');
   const decent = play('time_trial', 150);
   check('a decent run earns a medal but is beatable', decent.s.result!.success && decent.s.result!.score < def.medals.gold, `(${decent.s.result!.score} pts: ${decent.s.result!.medal})`);
   check('every challenge is winnable with a medal at some speed', CHALLENGES.every((c) => { const spd = c.kind === 'time_trial' ? 210 : c.kind === 'checkpoint' ? 230 : 200; const r = play(c.id, spd, 400, c.kind === 'police_escape' ? (t, f) => { if (t > 30) f.escapes = 1; } : undefined); return r.s.result!.success && r.s.result!.medal !== 'none'; }));
+}
+
+console.log('--- fair rules (difficulty) ---');
+{
+  // Real cars, real physics: nothing may be lost before the car could have got up to speed.
+  const all = [...CHALLENGES, ...JOBS.map((j) => j.challenge)];
+  const launch = (def: ChallengeDef, kphCap = 999) => {
+    const s = new ArcadeSession(def);
+    let t = 0, pursuitAt = -1, speedAtPursuit = 0;
+    for (; t < COUNTDOWN_SECONDS + 22 && s.phase !== 'finished'; t += DT) {
+      const ev = s.update(DT, frame({ speedKph: s.inputLocked ? 0 : Math.min(kphCap, s.elapsed * 12) }));
+      if (ev.pursuit) { pursuitAt = s.elapsed; speedAtPursuit = s.elapsed * 12; }
+    }
+    return { s, pursuitAt, speedAtPursuit };
+  };
+  check('a slow launch (12 km/h per second) never loses a speed challenge', all.filter((c) => c.speed).every((c) => launch(c).s.phase === 'running'));
+  check('but sitting still does, after a grace period', (() => { const s = new ArcadeSession(getChallenge('high_speed')); let t = 0; for (; t < 90 && s.phase !== 'finished'; t += DT) s.update(DT, frame({ speedKph: 0 })); return s.result?.outcome === 'speed_lost'; })());
+  check('a chase begins only once you are moving', all.filter((c) => c.police?.startPursuit).every((c) => { const l = launch(c); return l.pursuitAt > 0 && l.speedAtPursuit >= PURSUIT_START_KPH - 1; }));
+  check('a chase begins even if you dawdle', (() => { const l = launch(getChallenge('police_escape'), 40); return l.pursuitAt >= 9.5 && l.pursuitAt < 10.5; })());
+  check('finishing a delivery just in time always earns at least bronze', all.filter((c) => c.kind === 'time_trial').every((c) => {
+    const s = new ArcadeSession(c);
+    const kph = (c.targetM! / (c.timeLimit - 1)) * 3.6;
+    for (let t = 0; t < 400 && s.phase !== 'finished'; t += DT) s.update(DT, frame({ speedKph: kph, trafficHits: Math.floor(t / 10) }));
+    return s.result!.outcome === 'complete' && s.result!.medal !== 'none';
+  }));
+  const esc = (at: number) => play('police_escape', 150, 400, (t, f) => { if (t > at) f.escapes = 1; }).s.result!;
+  check('getting away earns a medal, and sooner scores more', esc(20).medal !== 'none' && esc(110).medal !== 'none' && esc(20).score > esc(110).score);
+  check('cruisers in chase jobs are slower than any car allowed in', all.filter((c) => c.police).every((c) => (c.police!.tune?.topKph ?? 999) + 24 < 215));
 }
 
 console.log('--- high scores ---');

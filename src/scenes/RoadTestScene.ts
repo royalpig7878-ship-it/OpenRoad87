@@ -3,6 +3,7 @@ import { SceneKeys, Colors, FONT } from '../core/config';
 import { RoadRenderer } from '../road/RoadRenderer';
 import { roadEdges } from '../road/RoadLayout';
 import { BackdropBlender } from '../road/BackdropRenderer';
+import { OVERPASS_ART, OVERPASS_BRIDGE, createOverpassTextures } from '../road/Overpass';
 import { SceneryRenderer } from '../road/SceneryRenderer';
 import { PoliceManager } from '../police/PoliceManager';
 import { PursuitHud } from '../UI/PursuitHud';
@@ -14,8 +15,14 @@ import { ARCADE_MEDAL_PAY, ChallengeDef, getChallenge } from '../arcade/Challeng
 import { ArcadeHud } from '../UI/ArcadeHud';
 import { GATE_ART, GateKind, clearGates, createGateTextures, placeGate } from '../arcade/Gates';
 import { recordScore } from '../economy/Profile';
-import { JobDef, getJob } from '../career/Jobs';
-import { completeJob } from '../career/Career';
+import { JobDef } from '../career/Jobs';
+import { findJob, finishJob } from '../career/Daily';
+import { RivalCar } from '../career/RivalCar';
+import { getRival } from '../career/Rivals';
+import { makeRivalArt } from '../career/rivalArt';
+import { rematchLevel, rematchRival } from '../career/Career';
+import { DynamicWeather } from '../systems/DynamicWeather';
+import { Windshield } from '../UI/Wipers';
 import { WeatherRenderer, lerpWeather, weatherForTime } from '../road/WeatherRenderer';
 import { DEFAULT_ROAD_CONFIG } from '../road/TestTrack';
 import { ENVIRONMENTS, sceneryTexturesOf } from '../road/environments/Environments';
@@ -51,6 +58,11 @@ interface WorldChoice {
   envs: Environment[];
 }
 /** Each environment on its own, plus the whole journey chained together to show the transitions. */
+/** Shades between a clear and an overcast road (small enough steps not to be seen). */
+const GLOOM_STEPS = 40;
+
+const randomSeed = (): number => Math.floor(Math.random() * 0x100000000);
+
 const WORLDS: WorldChoice[] = [
   ...ENVIRONMENTS.map((e) => ({ id: e.id, label: e.name, envs: [e] })),
   { id: 'journey', label: 'Journey', envs: ENVIRONMENTS },
@@ -67,6 +79,13 @@ export class RoadTestScene extends Phaser.Scene {
   private backdrop!: BackdropBlender;
   private scenery!: SceneryRenderer;
   private weather!: WeatherRenderer;
+  private sky!: DynamicWeather;
+  private windshield!: Windshield;
+  private wetWarned = false;
+  /** How wet the road looks: soaks quickly, dries slowly. */
+  private roadWet = 0;
+  /** Overcast step the road colours were last made for. */
+  private gloomStep = 0;
   private sceneryArt: Record<string, SceneryArt> = {};
   private gfx!: Phaser.GameObjects.Graphics;
   private hudGfx!: Phaser.GameObjects.Graphics;
@@ -101,6 +120,9 @@ export class RoadTestScene extends Phaser.Scene {
   private startEnvId?: string;
   private job?: JobDef;
   private arcade?: ArcadeSession;
+  private rival?: RivalCar;
+  private rivalView?: TrafficRenderer;
+  private rivalTag?: Phaser.GameObjects.Text;
   private arcadeHud?: ArcadeHud;
   private escapeCount = 0;
   private paused = false;
@@ -134,7 +156,7 @@ export class RoadTestScene extends Phaser.Scene {
 
   init(data?: { fromGarage?: boolean; challengeId?: string; jobId?: string; envId?: string }): void {
     this.fromGarage = !!data?.fromGarage;
-    this.job = data?.jobId ? getJob(data.jobId) : undefined;
+    this.job = data?.jobId ? findJob(data.jobId) : undefined;
     this.challengeDef = this.job ? this.job.challenge : data?.challengeId ? getChallenge(data.challengeId) : undefined;
     this.startEnvId = data?.envId ?? this.challengeDef?.env;
   }
@@ -159,6 +181,9 @@ export class RoadTestScene extends Phaser.Scene {
     this.vehicleId = getProfile().selectedVehicle;
     this.worldIndex = Math.max(0, WORLDS.findIndex((w) => w.id === this.startEnvId));
     this.arcade = undefined;
+    this.rival = undefined;
+    this.rivalView = undefined;
+    this.rivalTag = undefined;
     this.escapeCount = 0;
     this.paused = false;
     this.finishTimer = 0;
@@ -177,6 +202,8 @@ export class RoadTestScene extends Phaser.Scene {
     for (const [key, a] of Object.entries(meta.assets)) if (a.pxPerMetre) this.sceneryArt[key] = { w: a.w, h: a.h, pxPerMetre: a.pxPerMetre };
     Object.assign(this.sceneryArt, GATE_ART);
     createGateTextures(this);
+    Object.assign(this.sceneryArt, OVERPASS_ART);
+    createOverpassTextures(this);
 
     this.backdrop = new BackdropBlender(this, this.cfg.horizonY);
     this.gfx = this.add.graphics().setDepth(1);
@@ -185,6 +212,10 @@ export class RoadTestScene extends Phaser.Scene {
     this.puffs = [];
     this.blownStill = 0;
     this.weather = new WeatherRenderer(this, this.cfg.horizonY);
+    this.sky = new DynamicWeather(WORLDS[this.worldIndex].envs[0].id, Math.random, this.challengeDef?.weather);
+    this.windshield = new Windshield(this);
+    this.wetWarned = false;
+    this.roadWet = this.sky.rain;
     this.pursuitHud = new PursuitHud(this);
     const car = this.playerCar(this.vehicleId);
     this.model = new DrivingModel(car.spec, roadEdges(this.cfg.lanes), 1, car.fuel, car.damage);
@@ -284,7 +315,10 @@ export class RoadTestScene extends Phaser.Scene {
       this.scenery.destroy();
       this.backdrop.destroy();
       this.weather.destroy();
+      this.windshield.destroy();
       this.policeView.destroy();
+      this.rivalView?.destroy();
+      this.rivalTag?.destroy();
       this.pursuitHud.destroy();
       this.arcadeHud?.destroy();
       this.touch?.destroy();
@@ -301,7 +335,7 @@ export class RoadTestScene extends Phaser.Scene {
     this.trafficOn = true;
     this.lawOn = !!def.police;
     this.police.enabled = this.lawOn;
-    if (def.police) this.police.setLevel(def.police.level);
+    if (def.police) this.police.setLevel(def.police.level, def.police.tune);
     this.timeIndex = 0;
     this.popup.setY(196);
     this.hint.setVisible(false);
@@ -322,7 +356,56 @@ export class RoadTestScene extends Phaser.Scene {
     const kb = this.input.keyboard!;
     for (const k of ['T', 'B', 'K', 'N', 'L', 'Y', 'F', 'P', 'R', 'SPACE', ...DIGIT_KEYS]) kb.removeAllListeners(`keydown-${k}`);
     this.placeNextGate();
+    if (def.rival) this.setupRival(def.rival);
     audio.playMusic('arcade');
+  }
+
+  /** Puts the rival on the grid. */
+  private setupRival(id: string): void {
+    const level = rematchLevel(this.job, getProfile().completedJobs);
+    const rival = rematchRival(getRival(id), level);
+    const info = makeRivalArt(this, rival);
+    this.rival = new RivalCar(rival, this.cfg.lanes);
+    this.rivalView = new TrafficRenderer(this, this.road, this.cfg, { [this.rival.car.type.texture]: info }, 1);
+    this.rivalTag = this.add.text(0, 0, rival.name, { fontFamily: FONT, resolution: 2, fontSize: '13px', fontStyle: 'bold', color: '#ffffff', stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5, 1).setDepth(12).setVisible(false);
+    this.traffic.extras = [...this.police.units, this.rival.car]; // traffic gives the rival room too
+    this.showPopup(level > 0 ? `${rival.name}: "Rematch! I am faster this time."` : `${rival.name}: "${rival.intro}"`, '#ffd23f');
+    this.popup.setFontSize(18).setY(230);
+    this.popupTime = 2.8; // long enough to read before GO
+  }
+
+  /** Moves the rival and handles bumping into them. */
+  private stepRival(dt: number, s: { position: number; playerX: number; speedKph: number }): void {
+    const a = this.arcade!;
+    const hit = this.rival!.update(dt, {
+      running: a.phase === 'running', playerM: a.distanceM, playerX: s.playerX, playerKph: s.speedKph, playerPosition: s.position,
+      trackLength: this.road.trackLength, traffic: this.traffic.cars,
+    });
+    if (!hit) return;
+    this.model.applyTrafficHit(hit);
+    this.flash = 0.3;
+    this.shake = 6;
+    this.driveAudio.sfx('crash', { level: hit.impactKph / 90, pan: hit.side * 0.7 });
+  }
+
+  /** The rival in the mirror when they are behind you. */
+  private rivalBehind(position: number): ReturnType<TrafficManager['rearCars']> {
+    const c = this.rival?.car;
+    if (!c) return [];
+    const rel = this.traffic.rel(c.z, position);
+    if (rel >= 0 || rel < -8800) return [];
+    return [{ distance: Math.max(0, -rel - (c.type.lengthM * UNITS_PER_METRE) / 2), x: c.x, color: c.type.mirrorColor, texture: c.type.texture.replace('_back', '_front'), widthM: c.type.widthM, signal: 0, id: c.id }];
+  }
+
+  /** The rival's name floats over their car. */
+  private drawRival(s: { position: number }, jolt: number, time: string, gloom: number): void {
+    const car = this.rival!.car;
+    this.rivalView!.setTimeOfDay(time, gloom);
+    this.rivalView!.update([car], s.position, this.road.trackLength, jolt);
+    const ahead = (((car.z - s.position) % this.road.trackLength) + this.road.trackLength) % this.road.trackLength;
+    const p = this.road.projectSprite(s.position, ahead, car.x);
+    this.rivalTag!.setVisible(!!p);
+    if (p) this.rivalTag!.setPosition(Math.round(p.x), Math.round(Math.max(60, Math.min(p.y, p.clipY) - ((p.scale * this.cfg.width) / 2) * UNITS_PER_METRE * 1.5 - 6)));
   }
 
   /** What the engine sound needs to know about the current car. */
@@ -350,7 +433,7 @@ export class RoadTestScene extends Phaser.Scene {
     const ev = a.update(dt, {
       speedKph: s.speedKph, damage: s.damage, fuel: s.fuel, engineBlown: this.model.state.engineBlown,
       nearMisses: this.traffic.stats.nearMisses, trafficHits: this.traffic.stats.hits,
-      escapes: this.escapeCount, busted: this.police.state === 'busted',
+      escapes: this.escapeCount, busted: this.police.state === 'busted', rivalM: this.rival?.distanceM,
     });
     if (a.phase === 'countdown') {
       const ci = Math.ceil(a.countdown);
@@ -360,10 +443,11 @@ export class RoadTestScene extends Phaser.Scene {
     if (ev.go) {
       this.driveAudio.sfx('go');
       this.showPopup('GO!', '#60ff90');
-      if (a.def.police?.startPursuit) {
-        this.police.enabled = true;
-        this.police.startPursuit({ position: s.position, playerX: s.playerX, speedKph: Math.max(s.speedKph, 120) });
-      }
+    }
+    if (ev.pursuit) {
+      this.police.enabled = true;
+      this.police.startPursuit({ position: s.position, playerX: s.playerX, speedKph: s.speedKph });
+      this.showPopup('POLICE PURSUIT!', '#ff5a4a');
     }
     if (ev.checkpoint) {
       this.driveAudio.sfx('checkpoint');
@@ -388,7 +472,7 @@ export class RoadTestScene extends Phaser.Scene {
     saveManager.requestSave();
     if (this.job) {
       // Career: pay out (or fine) and record progress; jobs have no arcade high-score table.
-      const career = completeJob(profile, this.job, r);
+      const career = finishJob(profile, this.job, r);
       this.scene.start(SceneKeys.Results, { result: r, envId: this.startEnvId ?? a.def.env, rank: null, newBest: false, jobId: this.job.id, career });
       return;
     }
@@ -404,6 +488,12 @@ export class RoadTestScene extends Phaser.Scene {
   /** Time of day used for an environment: the player's override, or the environment's own default. */
   private timeFor = (env: Environment): TimeOfDay => TIME_CYCLE[this.timeIndex] ?? env.defaultTime;
 
+  /** Colours the road for the time of day and how overcast it is. */
+  private recolour(): void {
+    this.gloomStep = Math.round(this.sky.gloom * GLOOM_STEPS);
+    applyPalettes(this.world, this.timeFor, this.gloomStep / GLOOM_STEPS);
+  }
+
   private timeLabel(): string {
     return TIME_CYCLE[this.timeIndex] ?? 'auto';
   }
@@ -417,8 +507,8 @@ export class RoadTestScene extends Phaser.Scene {
     this.pickupView?.destroy();
     this.scenery?.destroy();
 
-    this.world = buildWorld(this.cfg, choice.envs, this.sceneryArt);
-    applyPalettes(this.world, this.timeFor);
+    this.world = buildWorld(this.cfg, choice.envs, this.sceneryArt, randomSeed()); // a new road every drive
+    this.recolour();
     this.road = new RoadRenderer(this.gfx, this.world.segments, this.cfg, choice.envs[0].palette);
     this.model.setTrackLength(this.world.trackLength);
     this.model.state.speedKph = 0;
@@ -428,6 +518,7 @@ export class RoadTestScene extends Phaser.Scene {
       lanes: this.cfg.lanes,
       segmentLength: this.cfg.segmentLength,
       drawDistance: this.cfg.drawDistance,
+      seed: randomSeed(),
       difficulty: DIFFICULTY[DIFFICULTIES[this.diffIndex]],
     });
     this.trafficView = new TrafficRenderer(this, this.road, this.cfg, this.cache.json.get('traffic_meta') as Record<string, TrafficArtInfo>, this.traffic.cars.length);
@@ -436,6 +527,7 @@ export class RoadTestScene extends Phaser.Scene {
       lanes: this.cfg.lanes,
       segmentLength: this.cfg.segmentLength,
       drawDistance: this.cfg.drawDistance,
+      seed: randomSeed(),
       level: this.policeLevel,
       obstacles: () => this.traffic.cars,
     });
@@ -447,6 +539,7 @@ export class RoadTestScene extends Phaser.Scene {
     this.pickups = new PickupManager(this.cfg.lanes, this.world.trackLength, this.model.state.position, Math.random, this.cfg.drawDistance * this.cfg.segmentLength * 0.85);
     this.pickupView = new PickupRenderer(this, this.road, this.cfg);
     this.worldSceneryKeys = sceneryTexturesOf(choice.envs);
+    if (this.worldSceneryKeys.includes(OVERPASS_BRIDGE)) this.worldSceneryKeys.push(...Object.keys(OVERPASS_ART));
     this.lastZone = -1;
     this.showPopup(choice.label.toUpperCase(), Colors.cyan);
     this.applyQuality();
@@ -564,7 +657,7 @@ export class RoadTestScene extends Phaser.Scene {
   }
 
   private showPopup(text: string, color: string): void {
-    this.popup.setText(text).setColor(color).setVisible(true);
+    this.popup.setText(text).setColor(color).setFontSize(28).setY(this.arcade ? 196 : 80).setVisible(true);
     this.popupTime = 1.2;
   }
 
@@ -586,7 +679,7 @@ export class RoadTestScene extends Phaser.Scene {
 
   private cycleTime(): void {
     this.timeIndex = (this.timeIndex + 1) % TIME_CYCLE.length;
-    applyPalettes(this.world, this.timeFor);
+    this.recolour();
     this.showPopup(`TIME: ${this.timeLabel().toUpperCase()}`, Colors.cyan);
   }
 
@@ -625,6 +718,10 @@ export class RoadTestScene extends Phaser.Scene {
       input.steer = 0;
     }
     const seg = this.road.findSegment(this.model.state.position);
+    this.model.wet = this.weather.level.rain;
+    // One warning per spell of rain.
+    if (!this.wetWarned && this.model.wet > 0.25) { this.wetWarned = true; this.showPopup('WET ROAD - SLIPPERY', Colors.cyan); }
+    else if (this.model.wet < 0.05) this.wetWarned = false;
     const s = this.model.update(dt, input, { curve: seg.curve, barrier: seg.barrier, barrierSide: seg.barrierSide });
     if (s.events.includes('barrier_hit')) this.flash = 0.25;
     if (s.events.includes('shift')) this.driveAudio.shift();
@@ -694,6 +791,7 @@ export class RoadTestScene extends Phaser.Scene {
     this.popupTime = Math.max(0, this.popupTime - dt);
     if (this.popupTime === 0) this.popup.setVisible(false);
 
+    if (this.arcade && this.rival) this.stepRival(dt, s);
     if (this.arcade) this.stepArcade(dt, s);
 
     // Where are we in the world? Near a zone boundary two environments blend.
@@ -716,11 +814,22 @@ export class RoadTestScene extends Phaser.Scene {
     const kick = Math.round(Math.max(rumble, this.shake));
     const jolt = kick === 0 ? 0 : (this.game.getFrame() % 2 === 0 ? kick : -kick);
     this.gfx.setY(jolt);
-    this.backdrop.update({ env: envHere, time: timeHere }, { env: envNext, time: this.timeFor(envNext) }, here.t, seg.curve * Math.min(1, s.speedKph / REFERENCE_SPEED_KPH) * dt, jolt, this.road.yawPixels(s.heading));
+    this.sky.update(dt, envHere.id);
+    if (Math.round(this.sky.gloom * GLOOM_STEPS) !== this.gloomStep) this.recolour();
+    const gloom = this.sky.gloom;
+    this.backdrop.update({ env: envHere, time: timeHere }, { env: envNext, time: this.timeFor(envNext) }, here.t, seg.curve * Math.min(1, s.speedKph / REFERENCE_SPEED_KPH) * dt, jolt, this.road.yawPixels(s.heading), envHere.fixedLook || timeHere === 'night' ? 0 : gloom);
 
     // Weather follows the time of day (storms), blended across zone boundaries; it thickens the road fog too.
     const wTarget = lerpWeather(weatherForTime(timeHere), weatherForTime(this.timeFor(envNext)), here.t);
+    wTarget.rain = Math.max(wTarget.rain, this.sky.rain);
+    wTarget.fog = Math.max(wTarget.fog, this.sky.fog);
     this.weather.update(dt, wTarget, timeHere === 'night' ? 0.55 : 1);
+    if (this.windshield.update(dt, this.weather.level.rain, s.speedKph, timeHere === 'night')) this.driveAudio.sfx('wiper');
+    const rainNow = this.weather.level.rain;
+    this.roadWet += Math.max(-0.04 * dt, Math.min(0.15 * dt, rainNow - this.roadWet));
+    this.road.wet = Math.min(1, this.roadWet * 1.5);
+    this.road.rain = rainNow;
+    this.road.time += dt;
     this.road.setFogScale(1 + 1.6 * this.weather.level.fog);
     if (this.arcade) audio.playMusic(this.police.state === 'pursuit' ? 'pursuit' : 'arcade');
     this.driveAudio.update(dt, buildDriveFrame({
@@ -731,13 +840,14 @@ export class RoadTestScene extends Phaser.Scene {
       traffic: this.trafficOn ? this.traffic.cars : [], police: this.police.units,
     }));
     this.road.render({ position: s.position, playerX: s.playerX, heading: s.heading });
-    this.scenery.setTimeOfDay(envHere.fixedLook ? 'day' : timeHere);
+    this.scenery.setTimeOfDay(envHere.fixedLook ? 'day' : timeHere, !!envHere.fixedLook, gloom);
     this.scenery.update(jolt);
-    this.trafficView.setTimeOfDay(envHere.fixedLook ? 'day' : timeHere);
+    this.trafficView.setTimeOfDay(envHere.fixedLook ? 'day' : timeHere, gloom);
     this.trafficView.update(this.trafficOn ? this.traffic.cars : [], s.position, this.road.trackLength, jolt);
     this.pickupView?.update(this.pickups.items, s.position, this.road.trackLength, jolt);
-    this.policeView.setTimeOfDay(envHere.fixedLook ? 'day' : timeHere);
+    this.policeView.setTimeOfDay(envHere.fixedLook ? 'day' : timeHere, gloom);
     this.policeView.update(this.police.units, s.position, this.road.trackLength, jolt);
+    if (this.rival) this.drawRival(s, jolt, envHere.fixedLook ? 'day' : timeHere, gloom);
     let nearestBehind = 1e9;
     for (const c of this.police.rearView(player, 1e9)) if (c.distance < nearestBehind) nearestBehind = c.distance;
     this.pursuitHud.update(dt, this.police, s.speedKph, nearestBehind);
@@ -749,15 +859,16 @@ export class RoadTestScene extends Phaser.Scene {
     this.updateSignal(s.steerAngle);
     this.cockpit.update(s, dt, {
       signal: this.signal,
-      headlights: timeHere === 'night' || timeHere === 'storm',
+      headlights: timeHere === 'night' || timeHere === 'storm' || this.weather.level.rain > 0.2,
       manual: this.model.transmission.mode === 'manual',
       palette: seg.palette ?? envHere.palette,
       timeOfDay: timeHere,
+      gloom,
       position: s.position,
       curveBehind: behind.curve,
       side: this.trafficOn ? { left: this.traffic.carBeside(player, -1), right: this.traffic.carBeside(player, 1) } : { left: false, right: false },
       rearCars: [
-        ...forMirror([...(this.trafficOn ? this.traffic.rearCars(player) : []), ...this.police.rearView(player)]),
+        ...forMirror([...(this.trafficOn ? this.traffic.rearCars(player) : []), ...this.police.rearView(player), ...this.rivalBehind(s.position)]),
         ...(this.rearDemo ? [{ distance: this.rearDist, x: 0.1, color: 0x2a3a8a, lights: true }] : []),
       ],
     });

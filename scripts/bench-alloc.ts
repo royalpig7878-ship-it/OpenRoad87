@@ -24,9 +24,9 @@ applyPalettes(world, (env) => env.defaultTime);
 class NullGfx {
   calls = 0;
   clear() { this.calls++; }
-  fillStyle() { this.calls++; }
-  fillRect() { this.calls++; }
-  fillTriangle() { this.calls++; }
+  fillStyle() { this.calls++; return this; }
+  fillRect() { this.calls++; return this; }
+  fillTriangle() { this.calls++; return this; }
 }
 const gfx = new NullGfx();
 const road = new RoadRenderer(gfx as never, world.segments, cfg, ENVIRONMENTS[0].palette);

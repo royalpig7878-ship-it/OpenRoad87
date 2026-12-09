@@ -1,7 +1,6 @@
 import { MountainDay } from '../RoadPalettes';
 import { RoadPalette } from '../RoadTypes';
 import { Curve } from '../TrackBuilder';
-import { mountainSections } from '../TestTrack';
 import { Environment } from './EnvironmentTypes';
 
 // Each environment is plain data: a palette, a road layout, scenery rules and a backdrop.
@@ -70,11 +69,12 @@ const NightExpresswayDay: RoadPalette = {
 
 export const MOUNTAIN_PASS: Environment = {
   id: 'mountain',
+  cover: 'grass',
   speedLimitMph: 65,
   name: 'Mountain Pass',
   palette: MountainDay,
   defaultTime: 'day',
-  buildTrack: mountainSections,
+  road: { mix: { straight: 2, bend: 4, esses: 3, hill: 2, slope: 2 }, bends: [Curve.Easy, Curve.Easy, Curve.Medium, Curve.Medium, Curve.Medium, Curve.Hard, Curve.Hard, Curve.Hairpin], bendLength: [40, 75], straightLength: [45, 90], hillHeight: [3, 6], hillLength: [50, 85], climb: [8, 12], rails: true },
   scenery: [
     { textures: ['scenery_pine_tree', 'scenery_pine_tree', 'scenery_pine_tree_small'], spacing: [2, 6], lateral: [2.0, 6], scale: [0.8, 1.3] },
     { textures: ['scenery_rock_large', 'scenery_rock_small', 'scenery_rock_small'], spacing: [8, 24], lateral: [1.8, 4.5], scale: [0.8, 1.4] },
@@ -95,24 +95,12 @@ export const MOUNTAIN_PASS: Environment = {
 
 export const DESERT_HIGHWAY: Environment = {
   id: 'desert',
+  cover: 'desert',
   speedLimitMph: 75,
   name: 'Desert Highway',
   palette: DesertDay,
   defaultTime: 'day',
-  buildTrack: (t) => {
-    t.straight(40)
-      .curve(60, Curve.Easy, 0, false)
-      .straight(30)
-      .hill(90, 3)
-      .curve(80, -Curve.Easy, 0, false)
-      .straight(40)
-      .slope(100, 5, 0, false)
-      .curve(70, Curve.Medium, 0, false)
-      .slope(100, -5, 0, false)
-      .straight(30)
-      .curve(60, -Curve.Easy, 0, false)
-      .close(40);
-  },
+  road: { mix: { straight: 3, bend: 4, esses: 1, hill: 2, slope: 2 }, bends: [Curve.Easy, Curve.Easy, Curve.Easy, Curve.Medium], bendLength: [55, 100], straightLength: [80, 160], hillHeight: [2, 4], hillLength: [70, 110], climb: [3, 6], rails: false },
   scenery: [
     { textures: ['desert_cactus_large', 'desert_cactus_small', 'desert_cactus_small'], spacing: [8, 26], lateral: [2.0, 7], scale: [0.8, 1.2] },
     { textures: ['desert_bush'], spacing: [4, 12], lateral: [1.8, 5], scale: [0.8, 1.3] },
@@ -122,7 +110,7 @@ export const DESERT_HIGHWAY: Environment = {
     { textures: ['desert_tumbleweed'], spacing: [14, 40], lateral: [1.9, 5], scale: [0.8, 1.3] },
     { textures: ['desert_joshua_tree'], spacing: [26, 60], lateral: [2.5, 9], scale: [0.8, 1.3] },
     { textures: ['desert_billboard'], spacing: [140, 260], lateral: [2.4, 3.2], side: 1 },
-    { textures: ['desert_gas_station'], spacing: [420, 700], lateral: [4.5, 5.5], side: 1 },
+    { textures: ['desert_gas_station'], spacing: [420, 700], lateral: [4.5, 5.5], side: 1, faceRoad: true },
   ],
   backdrop: {
     layers: [
@@ -135,31 +123,20 @@ export const DESERT_HIGHWAY: Environment = {
 
 export const COASTAL_HIGHWAY: Environment = {
   id: 'coastal',
+  cover: 'beach',
   speedLimitMph: 55,
   name: 'Coastal Highway',
   palette: CoastalDay,
   defaultTime: 'day',
-  buildTrack: (t) => {
-    const from = t.segments.length;
-    t.curve(90, Curve.Easy)
-      .curve(70, -Curve.Medium)
-      .hill(80, 3)
-      .curve(100, Curve.Medium)
-      .straight(15)
-      .curve(90, -Curve.Easy)
-      .slope(80, -5, 0, true)
-      .curve(60, Curve.Hard)
-      .slope(80, 5, 0, true)
-      .curve(70, -Curve.Easy)
-      .close(40);
-    t.restrictBarriers(from, -1); // the sea is on the left
-  },
+  road: { mix: { straight: 1, bend: 5, esses: 2, hill: 2, slope: 2 }, bends: [Curve.Easy, Curve.Easy, Curve.Medium, Curve.Medium, Curve.Hard], bendLength: [60, 110], straightLength: [40, 80], hillHeight: [2, 4], hillLength: [70, 100], climb: [3, 6], rails: true },
+  railSide: -1, // the sea is on the left
   scenery: [
     { textures: ['coastal_palm_tree'], spacing: [3, 8], lateral: [1.9, 2.6], scale: [0.8, 1.2], side: 1 },
-    { textures: ['coastal_cliff'], spacing: [10, 28], lateral: [3, 7], side: 1 },
+    { textures: ['coastal_cliff'], spacing: [14, 34], lateral: [4.5, 8], side: 1, faceRoad: true },
     { textures: ['coastal_lighthouse'], spacing: [300, 520], lateral: [3.5, 6], side: -1 },
-    { textures: ['coastal_dune_grass'], spacing: [3, 8], lateral: [1.85, 3.5], scale: [0.8, 1.4] },
-    { textures: ['coastal_beach_umbrella'], spacing: [70, 150], lateral: [2.4, 4], side: -1 },
+    // Sand plants and umbrellas stay on the land side (the left is open sea).
+    { textures: ['coastal_dune_grass'], spacing: [5, 14], lateral: [1.85, 3.5], scale: [0.5, 0.9], side: 1 },
+    { textures: ['coastal_beach_umbrella'], spacing: [60, 130], lateral: [2.4, 3.5], side: 1 },
     { textures: ['coastal_beach_rocks'], spacing: [14, 36], lateral: [2, 5], side: -1 },
   ],
   backdrop: {
@@ -173,25 +150,12 @@ export const COASTAL_HIGHWAY: Environment = {
 
 export const FOREST_HIGHWAY: Environment = {
   id: 'forest',
+  cover: 'grass',
   speedLimitMph: 65,
   name: 'Forest Highway',
   palette: ForestDay,
   defaultTime: 'day',
-  buildTrack: (t) => {
-    t.curve(50, Curve.Easy)
-      .curve(50, -Curve.Medium)
-      .curve(40, Curve.Hard)
-      .straight(10)
-      .curve(60, -Curve.Easy)
-      .hill(70, 4)
-      .curve(50, Curve.Medium)
-      .curve(50, -Curve.Medium)
-      .slope(70, 6, -Curve.Easy)
-      .curve(60, Curve.Easy)
-      .slope(70, -6, 0)
-      .curve(50, -Curve.Hard)
-      .close(40);
-  },
+  road: { mix: { straight: 1, bend: 4, esses: 3, hill: 2, slope: 2 }, bends: [Curve.Easy, Curve.Easy, Curve.Medium, Curve.Medium, Curve.Hard], bendLength: [40, 70], straightLength: [30, 60], hillHeight: [3, 5], hillLength: [60, 85], climb: [4, 7], rails: true },
   scenery: [
     { textures: ['forest_pine_cluster', 'forest_deciduous_tree', 'forest_deciduous_tree'], spacing: [2, 6], lateral: [2.0, 7], scale: [0.8, 1.3] },
     { textures: ['forest_bush'], spacing: [3, 9], lateral: [1.8, 3.5], scale: [0.8, 1.4] },
@@ -214,25 +178,16 @@ export const FOREST_HIGHWAY: Environment = {
 
 export const COUNTRYSIDE: Environment = {
   id: 'country',
+  cover: 'grass',
   speedLimitMph: 55,
   name: 'Countryside',
   palette: CountryDay,
   defaultTime: 'day',
-  buildTrack: (t) => {
-    t.hill(120, 4)
-      .curve(120, Curve.Easy)
-      .straight(40)
-      .hill(100, 5)
-      .curve(100, -Curve.Easy)
-      .straight(40)
-      .slope(90, 4, Curve.Easy)
-      .slope(90, -4, -Curve.Easy)
-      .close(40);
-  },
+  road: { mix: { straight: 3, bend: 3, esses: 1, hill: 3, slope: 2 }, bends: [Curve.Easy, Curve.Easy, Curve.Easy, Curve.Medium], bendLength: [80, 130], straightLength: [90, 180], hillHeight: [3, 5], hillLength: [90, 130], climb: [3, 6], rails: false },
   scenery: [
-    { textures: ['country_barn', 'country_farmhouse'], spacing: [60, 160], lateral: [4.5, 8], scale: [0.9, 1.1] },
+    { textures: ['country_barn', 'country_farmhouse'], spacing: [60, 160], lateral: [4.5, 8], scale: [0.9, 1.1], faceRoad: true },
     { textures: ['country_windmill'], spacing: [160, 320], lateral: [3, 8], side: -1 },
-    { textures: ['country_wheat'], spacing: [2, 6], lateral: [1.85, 6], scale: [0.9, 1.5] },
+    { textures: ['country_wheat'], spacing: [6, 16], lateral: [2.2, 7], scale: [0.6, 1] },
     { textures: ['country_corn'], spacing: [3, 9], lateral: [3, 9], side: 1, scale: [0.9, 1.3] },
     { textures: ['country_haybale'], spacing: [14, 40], lateral: [2.2, 8], scale: [0.9, 1.3] },
     { textures: ['country_mailbox'], spacing: [60, 130], lateral: [1.9, 2.2], side: 1 },
@@ -253,24 +208,16 @@ export const COUNTRYSIDE: Environment = {
 
 export const NIGHT_EXPRESSWAY: Environment = {
   id: 'night',
+  cover: 'grass',
   speedLimitMph: 75,
   name: 'Night Expressway',
   palette: NightExpresswayDay,
   defaultTime: 'night',
-  buildTrack: (t) => {
-    t.straight(40)
-      .curve(150, Curve.Easy, 0, true)
-      .straight(40)
-      .curve(140, -Curve.Easy, 0, true)
-      .hill(120, 3)
-      .straight(40)
-      .curve(100, Curve.Medium, 0, true)
-      .close(40);
-  },
+  road: { mix: { straight: 3, bend: 4, esses: 1, hill: 2, slope: 1 }, bends: [Curve.Easy, Curve.Easy, Curve.Easy, Curve.Medium], bendLength: [90, 150], straightLength: [90, 170], hillHeight: [2, 4], hillLength: [90, 130], climb: [2, 5], rails: true },
   scenery: [
-    { textures: ['road_lamppost'], spacing: [8, 8], lateral: [1.78, 1.82], scale: [1, 1] },
+    { textures: ['road_lamppost'], spacing: [24, 24], lateral: [1.8, 1.8], scale: [1, 1], pair: true, faceRoad: true },
     { textures: ['scenery_pine_tree_small', 'scenery_pine_tree'], spacing: [10, 30], lateral: [4, 9], scale: [0.8, 1.2] },
-    { textures: ['road_toll_booth'], spacing: [500, 800], lateral: [2.4, 2.6], side: 1 },
+    { textures: ['road_toll_booth'], spacing: [500, 800], lateral: [2.4, 2.6], side: 1, faceRoad: true },
     { textures: ['night_building', 'night_warehouse'], spacing: [14, 36], lateral: [3.5, 10], scale: [0.9, 1.3] },
     { textures: ['night_billboard'], spacing: [180, 320], lateral: [3, 4], side: -1 },
     { textures: ['forest_bush'], spacing: [5, 14], lateral: [1.9, 4], scale: [0.8, 1.3] },
@@ -300,28 +247,20 @@ const NeonCity: RoadPalette = {
 
 export const NEON_CITY: Environment = {
   id: 'neon',
+  cover: 'grid',
   speedLimitMph: 55,
   name: 'Neon City',
   palette: NeonCity,
   defaultTime: 'night',
   fixedLook: true,
-  buildTrack: (t) => {
-    t.straight(30)
-      .curve(80, Curve.Easy)
-      .hill(90, 3)
-      .curve(100, -Curve.Medium)
-      .straight(30)
-      .curve(70, Curve.Hard)
-      .hill(70, 2)
-      .curve(90, -Curve.Easy)
-      .close(40);
-  },
+  road: { mix: { straight: 2, bend: 4, esses: 2, hill: 2, slope: 1 }, bends: [Curve.Easy, Curve.Easy, Curve.Medium, Curve.Medium, Curve.Hard], bendLength: [65, 105], straightLength: [60, 120], hillHeight: [2, 4], hillLength: [70, 100], climb: [2, 5], rails: true },
   scenery: [
-    { textures: ['synth_pylon_pink', 'synth_pylon_cyan'], spacing: [8, 8], lateral: [1.78, 1.82], scale: [1, 1] },
+    { textures: ['synth_pylon_pink', 'synth_pylon_cyan'], spacing: [30, 30], lateral: [1.8, 1.8], scale: [1, 1], pair: true, faceRoad: true },
     { textures: ['synth_tower_pink', 'synth_tower_cyan'], spacing: [10, 24], lateral: [3.5, 12], scale: [0.9, 1.4] },
     { textures: ['synth_billboard'], spacing: [150, 260], lateral: [3, 4], side: -1 },
-    { textures: ['synth_palm'], spacing: [12, 30], lateral: [3, 7], scale: [0.8, 1.2] },
-    { textures: ['synth_crystals'], spacing: [4, 12], lateral: [1.9, 4], scale: [0.8, 1.4] },
+    { textures: ['synth_palm'], spacing: [9, 22], lateral: [2.4, 6], scale: [0.8, 1.2] },
+    // Drawn like spikes: a rare accent well back from the road (they read as rows of traffic cones when packed in).
+    { textures: ['synth_crystals'], spacing: [60, 140], lateral: [3, 6], scale: [0.7, 1] },
     { textures: ['road_bridge'], spacing: [200, 360], lateral: [0, 0], center: true },
   ],
   backdrop: {

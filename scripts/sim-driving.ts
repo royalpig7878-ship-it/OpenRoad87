@@ -285,5 +285,36 @@ console.log('--- engine heat and breakdowns ---');
   check('and wears off afterwards', !b.state.boosting && b.state.speedKph < peak - 5, `(${b.state.speedKph.toFixed(0)} km/h)`);
 }
 
+console.log('--- wet road ---');
+{
+  const stop = (wet: number) => {
+    const m = new DrivingModel(t0('vortex_gt'), edges, 1e9);
+    m.wet = wet; m.state.speedKph = 160;
+    let t = 0, d = 0;
+    while (m.state.speedKph > 0.5 && t < 30) { m.update(DT, inp({ brake: 1 }), straight); t += DT; d += (m.state.speedKph / 3.6) * DT; }
+    return d;
+  };
+  const longer = stop(1) / stop(0) - 1;
+  check('stopping takes a little longer in a storm', longer > 0.08 && longer < 0.35, `(+${Math.round(longer * 100)}%)`);
+  check('drizzle is milder than a storm', stop(0.3) > stop(0) && stop(0.3) < stop(1));
+
+  // Fastest speed at which full lock still holds the sharpest bend.
+  const hold = (id: string, wet: number) => {
+    let best = 0;
+    for (let v = 40; v <= 260; v += 2) {
+      const m = new DrivingModel(t0(id), edges, 1e9);
+      m.wet = wet; m.state.steerAngle = 0.5;
+      let wide = 0;
+      for (let t = 0; t < 2; t += DT) { m.state.speedKph = v; m.update(DT, inp({ steer: 1, throttle: 0.5 }), { curve: 6, barrier: false }); wide = Math.min(wide, m.state.playerX); }
+      if (wide > -0.35) best = v;
+    }
+    return best;
+  };
+  for (const v of VEHICLES) {
+    const dry = hold(v.id, 0), wet = hold(v.id, 1);
+    check(`${v.name}: sharp bends are a bit slower in a storm but still drivable`, wet < dry && wet > dry * 0.75, `(${Math.round(dry * 0.621)} mph dry, ${Math.round(wet * 0.621)} mph storm)`);
+  }
+}
+
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

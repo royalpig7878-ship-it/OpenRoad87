@@ -27,6 +27,12 @@ export interface TrafficCar {
   prevRel: number;
   hitCooldown: number;
   laneCooldown: number;
+  /** Opening a gap in a rolling road block: > 0 = seconds left speeding up, < 0 = easing off. */
+  hurry?: number;
+  /** Turn signal: -1 left, 1 right, 0/undefined off. On before and during a lane change. */
+  signal?: -1 | 0 | 1;
+  /** Seconds the signal has been on without moving over yet. */
+  signalTime?: number;
   /** True once the player has overtaken this car (for the pass counter). */
   passed: boolean;
   /** Optional texture overriding `type.texture` (police cars switch light-bar frames). */
@@ -99,6 +105,14 @@ const YIELD_LATERAL = 0.62;
 export const MIRROR_MIN_NOSE = (PLAYER_LENGTH_M * UNITS_PER_METRE) / 2;
 
 /**
+ * The side lamp fills the gap between the windshield and the mirror. A car in the next lane slides out of the windshield
+ * when its middle is 2 to 3 m ahead of you (whatever its length: its picture stands at its middle), so the lamp lights there.
+ */
+export const LAMP_AHEAD = 3.2 * UNITS_PER_METRE;
+/** It goes out once the car's nose is this far behind your back bumper, just as the mirror has picked it up. */
+export const LAMP_BEHIND = 0.6 * UNITS_PER_METRE;
+
+/**
  * Turns the cars behind (distance = driver to their nose) into what the rear-view mirror shows. A car whose nose is
  * still beside you is left out (the blind-spot lamp shows it), so a car in the mirror is really behind you and safe to
  * pull in front of. Distances are re-measured from your back bumper, so a car right on your tail still fills the mirror.
@@ -110,9 +124,18 @@ export function forMirror<T extends { distance: number }>(cars: T[]): T[] {
 }
 const NEAR_MISS_LATERAL = 0.56; // passing closer than this without touching counts as a near miss
 const LANE_SPEED = 0.45; // lateral road-widths per second during a lane change
+/** Cars signal for this long before they start to move over, and give up if the gap has not opened by SIGNAL_GIVE_UP. */
+export const SIGNAL_LEAD = 1;
+const SIGNAL_GIVE_UP = 2.5;
 const DESPAWN_BEHIND = 9000;
 /** Cars in the visible stretch of road at density 1.0. */
 const CARS_PER_DENSITY = 14;
+/** Rolling road blocks: how far ahead they are looked for, how tightly bunched they are, and how cars open a gap. */
+const WALL_RANGE = 16000;
+const WALL_SPREAD = 6000;
+const WALL_HURRY_KPH = 45;
+const WALL_EASE = 0.8;
+const WALL_ACT_S = 4;
 /** Lane discipline: the left lane is the fast lane, the right lane the slow one. */
 const LANE_SPEED_BIAS = [1.12, 1.0, 0.88];
 
@@ -128,6 +151,8 @@ export class TrafficManager {
   readonly stats: TrafficStats = { passed: 0, nearMisses: 0, hits: 0 };
   private readonly events: TrafficEvents = { hits: [], nearMisses: [], passes: [] };
   difficulty: TrafficDifficulty;
+  private wallTime = 0;
+  private wallNear: (TrafficCar | null)[] = [];
   private rng: Rng;
   private spawnTimer = 0;
   private spawnReach: number;
@@ -136,6 +161,7 @@ export class TrafficManager {
   constructor(private opts: TrafficOptions) {
     this.rng = new Rng(opts.seed ?? 1987);
     this.difficulty = opts.difficulty ?? DIFFICULTY.normal;
+    this.wallNear = new Array(opts.lanes).fill(null);
     this.spawnReach = opts.drawDistance * opts.segmentLength * 0.95;
     const n = opts.poolSize ?? 40;
     for (let i = 0; i < n; i++) {
@@ -190,6 +216,8 @@ export class TrafficManager {
     events.passes.length = 0;
     const L = this.opts.trackLength;
 
+    this.openWall(dt, player);
+
     // Think + move.
     for (const c of this.cars) {
       if (!c.active) continue;
@@ -229,6 +257,57 @@ export class TrafficManager {
 
   // ---------------------------------------------------------------------- AI
 
+  /**
+   * Cars that catch each other up end up side by side at the same speed, and three abreast block the whole road.
+   * When that lasts (wallSeconds), the car with the clearest road pulls ahead and the last one eases off, so a gap opens.
+   */
+  private openWall(dt: number, player: PlayerSample): void {
+    const near: (TrafficCar | null)[] = this.wallNear;
+    near.fill(null);
+    for (const c of this.cars) {
+      if (!c.active) continue;
+      const r = this.rel(c.z, player.position);
+      if (r <= 0 || r > WALL_RANGE) continue;
+      const l = this.laneIndex(c.targetX);
+      const n = near[l];
+      if (!n || r < this.rel(n.z, player.position)) near[l] = c;
+    }
+    let lo = Infinity, hi = -Infinity, last: TrafficCar | null = null, lead: TrafficCar | null = null, clearest = -1;
+    for (const c of near) {
+      if (!c) {
+        this.wallTime = 0;
+        return;
+      }
+      const r = this.rel(c.z, player.position);
+      lo = Math.min(lo, r);
+      hi = Math.max(hi, r);
+      if (r === lo) last = c;
+      let clear = 60000;
+      for (const o of this.cars) if (o.active && o !== c && Math.abs(o.x - c.x) < 0.5) {
+        const d = this.rel(o.z, c.z);
+        if (d > 0) clear = Math.min(clear, d);
+      }
+      // Being further ahead already counts too: that car has less ground to make up.
+      if (clear + r > clearest) {
+        clearest = clear + r;
+        lead = c;
+      }
+    }
+    if (hi - lo > WALL_SPREAD) {
+      this.wallTime = 0;
+      return;
+    }
+    this.wallTime += dt;
+    if (this.wallTime < this.difficulty.wallSeconds || !lead || !last) return;
+    this.wallTime = 0;
+    lead.hurry = WALL_ACT_S;
+    lead.laneCooldown = Math.max(lead.laneCooldown, WALL_ACT_S);
+    if (last !== lead) {
+      last.hurry = -WALL_ACT_S;
+      last.laneCooldown = Math.max(last.laneCooldown, WALL_ACT_S);
+    }
+  }
+
   private think(c: TrafficCar, dt: number, player: PlayerSample): void {
     const followDist = 1600 + c.speedKph * 30;
     let aheadSpeed = Infinity;
@@ -248,7 +327,9 @@ export class TrafficManager {
     for (const o of this.extras) if (o.active) consider(o.z, o.x, o.speedKph, this.halfLengthUnits(o));
     consider(player.position, player.playerX, player.speedKph, (PLAYER_LENGTH_M * UNITS_PER_METRE) / 2);
 
-    let target = c.cruiseKph;
+    const hurry = c.hurry ?? 0;
+    let target = hurry > 0 ? c.cruiseKph + WALL_HURRY_KPH : hurry < 0 ? c.cruiseKph * WALL_EASE : c.cruiseKph;
+    if (hurry !== 0) c.hurry = Math.sign(hurry) * Math.max(0, Math.abs(hurry) - dt);
     const blocked = aheadDist < followDist;
     if (blocked) {
       target = Math.min(target, aheadSpeed);
@@ -258,13 +339,24 @@ export class TrafficManager {
     target = Math.max(0, target);
     // Emergency braking when very close; and traffic never drives through the car in front.
     const close = aheadDist < 1500;
-    const rate = target < c.speedKph ? (close ? 90 : 45) : 18;
+    const rate = target < c.speedKph ? (close ? 90 : 45) : hurry > 0 ? 36 : 18;
     c.speedKph += Math.max(-rate * dt, Math.min(rate * dt, target - c.speedKph));
     if (aheadDist < 400) c.speedKph = Math.min(c.speedKph, aheadSpeed);
 
     // Lane changes: only into gaps that are clear ahead and behind (including the player).
     c.laneCooldown -= dt;
-    if (c.laneCooldown <= 0 && Math.abs(c.x - c.targetX) < 0.02) {
+    const settled = Math.abs(c.x - c.targetX) < 0.02;
+    if (c.signal && (c.signalTime ?? 0) < 0) {
+      if (c.x === c.targetX) c.signal = 0; // arrived in its new lane
+    } else if (c.signal) {
+      const lane = this.laneIndex(c.targetX) + c.signal;
+      c.signalTime = (c.signalTime ?? 0) + dt;
+      if (c.signalTime >= SIGNAL_LEAD && this.laneClear(c, lane, player)) {
+        c.targetX = this.laneX(lane);
+        c.signalTime = -1; // under way: the signal stays on until it gets there
+        c.laneCooldown = Math.max(c.laneCooldown, 1.2);
+      } else if (c.signalTime > SIGNAL_GIVE_UP) c.signal = 0;
+    } else if (c.laneCooldown <= 0 && settled) {
       const wantPass = blocked && c.cruiseKph > aheadSpeed + 10;
       if (wantPass || this.rng.next() < this.difficulty.laneChangeChance * 0.5) {
         const lane = this.laneIndex(c.x);
@@ -276,7 +368,9 @@ export class TrafficManager {
         }
         for (const l of options) {
           if (this.laneClear(c, l, player)) {
-            c.targetX = this.laneX(l);
+            // Signal first; it moves over once the signal has been on for a moment.
+            c.signal = l < lane ? -1 : 1;
+            c.signalTime = 0;
             break;
           }
         }
@@ -341,6 +435,7 @@ export class TrafficManager {
       const ownLane = this.laneX(this.laneIndex(c.targetX));
       c.x += side * 0.1;
       c.targetX = ownLane;
+      c.signal = 0;
       return;
     }
 
@@ -385,12 +480,8 @@ export class TrafficManager {
   /** True if a car of `type` fits at distance `z` in `lane` without crowding another car. */
   private spawnClear(z: number, lane: number, type: TrafficType): boolean {
     const x = this.laneX(lane);
-    for (const o of this.cars) {
-      if (!o.active || Math.abs(o.x - x) > 0.5) continue;
-      const gap = 3600 + (type.lengthM * UNITS_PER_METRE) / 2 + this.halfLengthUnits(o);
-      if (Math.abs(this.rel(o.z, z)) < gap) return false;
-    }
-    return true;
+    const clear = (o: TrafficCar): boolean => !o.active || (Math.abs(o.x - x) > 0.5 && Math.abs(o.targetX - x) > 0.5) || Math.abs(this.rel(o.z, z)) >= 3600 + (type.lengthM * UNITS_PER_METRE) / 2 + this.halfLengthUnits(o);
+    return this.cars.every((o) => clear(o)) && this.extras.every((o) => clear(o)); // extras: police and rivals
   }
 
   private place(car: TrafficCar, type: TrafficType, z: number, lane: number, speed: number): void {
@@ -402,6 +493,8 @@ export class TrafficManager {
     car.speedKph = speed;
     car.prevRel = 0;
     car.hitCooldown = 0;
+    car.hurry = 0;
+    car.signal = 0;
     car.laneCooldown = 1 + this.rng.next() * 3;
     car.passed = false;
   }
@@ -463,29 +556,27 @@ export class TrafficManager {
   }
 
   /** Cars behind the player within mirror range, for the rear-view mirror. The distance is from the driver to the car's front. */
-  rearCars(player: PlayerSample, range = 6500): { distance: number; x: number; color: number; texture: string; widthM: number }[] {
-    const out: { distance: number; x: number; color: number; texture: string; widthM: number }[] = [];
+  rearCars(player: PlayerSample, range = 8800): { distance: number; x: number; color: number; texture: string; widthM: number; signal: -1 | 0 | 1; id: number }[] {
+    const out: { distance: number; x: number; color: number; texture: string; widthM: number; signal: -1 | 0 | 1; id: number }[] = [];
     for (const c of this.cars) {
       if (!c.active) continue;
       const rel = this.rel(c.z, player.position);
       // Distance to the car's FRONT (what you see in the mirror), not its middle: a 15 m semi whose middle is 5 m
       // behind you is still alongside your car.
-      if (rel < 0 && rel > -range) out.push({ distance: Math.max(0, -rel - this.halfLengthUnits(c)), x: c.x, color: c.type.mirrorColor, texture: c.type.texture.replace('_back', '_front'), widthM: c.type.widthM });
+      if (rel < 0 && rel > -range) out.push({ distance: Math.max(0, -rel - this.halfLengthUnits(c)), x: c.x, color: c.type.mirrorColor, texture: c.type.texture.replace('_back', '_front'), widthM: c.type.widthM, signal: c.signal ?? 0, id: c.id });
     }
     return out;
   }
 
-  /** Is a car beside the player in the next lane (side -1 = left, 1 = right)? Covers the blind spot: from about 8 m behind the player's rear to 2 m ahead of the front. */
+  /** Is a car beside the player in the next lane (side -1 = left, 1 = right)? From when it leaves the windshield until it shows in the mirror. */
   carBeside(player: PlayerSample, side: -1 | 1): boolean {
     const laneW = 2 / this.opts.lanes;
     const tx = player.playerX + side * laneW;
-    const playerHalf = (PLAYER_LENGTH_M * UNITS_PER_METRE) / 2;
     const test = (c: TrafficCar): boolean => {
       if (!c.active) return false;
       if (Math.abs(c.x - tx) > laneW * 0.7) return false;
       const rel = this.rel(c.z, player.position); // positive = ahead
-      const reach = this.halfLengthUnits(c) + playerHalf;
-      return rel < reach + 2 * UNITS_PER_METRE && rel > -(reach + 8 * UNITS_PER_METRE);
+      return rel < LAMP_AHEAD && rel > -(this.halfLengthUnits(c) + MIRROR_MIN_NOSE + LAMP_BEHIND);
     };
     return this.cars.some(test) || this.extras.some(test);
   }

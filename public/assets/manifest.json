@@ -773,9 +773,9 @@
  },
  "roads/road_toll_booth.png": {
   "category": "roads",
-  "bytes": 689,
+  "bytes": 502,
   "w": 173,
-  "h": 102
+  "h": 87
  },
  "roads/road_tunnel.png": {
   "category": "roads",
@@ -893,9 +893,9 @@
  },
  "scenery/country_barn.png": {
   "category": "scenery",
-  "bytes": 1930,
-  "w": 273,
-  "h": 216
+  "bytes": 1659,
+  "w": 293,
+  "h": 209
  },
  "scenery/country_corn.png": {
   "category": "scenery",
@@ -905,9 +905,9 @@
  },
  "scenery/country_farmhouse.png": {
   "category": "scenery",
-  "bytes": 1602,
-  "w": 202,
-  "h": 188
+  "bytes": 1375,
+  "w": 215,
+  "h": 162
  },
  "scenery/country_haybale.png": {
   "category": "scenery",
@@ -971,9 +971,9 @@
  },
  "scenery/desert_gas_station.png": {
   "category": "scenery",
-  "bytes": 1209,
-  "w": 402,
-  "h": 188
+  "bytes": 958,
+  "w": 380,
+  "h": 180
  },
  "scenery/desert_guardrail.png": {
   "category": "scenery",
@@ -1067,7 +1067,7 @@
  },
  "scenery/scenery.json": {
   "category": "scenery",
-  "bytes": 11194
+  "bytes": 11193
  },
  "scenery/scenery_grass_tuft.png": {
   "category": "scenery",
