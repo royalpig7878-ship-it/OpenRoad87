@@ -107,6 +107,8 @@ export class PoliceManager {
   /** 0..1 escape progress. */
   evade = 0;
   stage = 1;
+  /** Free drive: a fairer chase. Backup arrives beyond escape range, and the early police levels need less time out of reach. */
+  fairEscape = false;
   pursuitTime = 0;
   score = 0;
   speedLimitKph = 120;
@@ -423,7 +425,7 @@ export class PoliceManager {
       if (this.chaserCount() < L.maxUnits) {
         const u = this.free();
         if (u) {
-          this.place(u, player.position - this.rng.range(10000, 13000), this.rng.int(this.opts.lanes), Math.min(this.topSpeed(), player.speedKph + 20), 'chase', true);
+          this.place(u, player.position - (this.fairEscape ? this.rng.range(ESCAPE_DISTANCE + 2000, ESCAPE_DISTANCE + 5000) : this.rng.range(10000, 13000)), this.rng.int(this.opts.lanes), Math.min(this.topSpeed(), player.speedKph + 20), 'chase', true);
           ev.reinforcement = true;
         }
       }
@@ -458,10 +460,15 @@ export class PoliceManager {
     const far = this.allFar(player);
     if (far) this.evadeTime += dt;
     else this.evadeTime = Math.max(0, this.evadeTime - dt * 2);
-    this.evade = Math.min(1, this.evadeTime / EVADE_NEEDED);
+    this.evade = Math.min(1, this.evadeTime / this.evadeNeeded());
 
     if (this.bust >= 1) this.endPursuit('busted', ev);
     else if (this.evade >= 1) this.endPursuit('escaped', ev);
+  }
+
+  /** Seconds out of reach needed to escape (free drive: 4 with Highway Patrol, 5 Troopers, 6 Interceptors, 7 Elite). */
+  private evadeNeeded(): number {
+    return this.fairEscape ? Math.min(EVADE_NEEDED, 3 + this.level.id) : EVADE_NEEDED;
   }
 
   /** Cruisers actually chasing (not parked on the shoulder). */
@@ -472,7 +479,7 @@ export class PoliceManager {
   }
 
   private topSpeed(): number {
-    return this.level.topKph + (this.stage - 1) * 8;
+    return this.level.topKph + (this.stage - 1) * (this.fairEscape ? 4 : 8); // free drive: they speed up half as much
   }
 
   private endPursuit(outcome: 'busted' | 'escaped', ev: PoliceEvents): void {

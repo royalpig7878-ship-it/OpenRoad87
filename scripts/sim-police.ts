@@ -274,5 +274,55 @@ console.log('--- cop warning panel ---');
   check('speeding near cops shows the panel, but not constantly', fast > 0.05 && fast < 0.6, `${Math.round(fast * 100)}%`);
 }
 
+console.log('--- free drive: a fairer chase ---');
+{
+  // Starter car flat out (215 km/h, 134 mph) against Highway Patrol, starting in a chase.
+  const escapes = (fair: boolean, level: number, speed: number) => {
+    let n = 0, times: number[] = [];
+    for (let seed = 1; seed <= 20; seed++) {
+      const m = make(level, seed);
+      m.fairEscape = fair;
+      m.startPursuit({ position: 1000, playerX: 0, speedKph: speed });
+      const r = run(m, 240, speed, 0, noCops);
+      if (r.result?.outcome === 'escaped') { n++; times.push(r.endedAt!); }
+    }
+    return { n, avg: times.length ? times.reduce((a, b) => a + b, 0) / times.length : 0 };
+  };
+  const before = escapes(false, 1, 215), after = escapes(true, 1, 215);
+  check('free drive: easier to get away in the starter car (area 1)', after.n >= before.n && after.n >= 15 && (after.avg < before.avg || before.n === 0), `before ${before.n}/20 avg ${before.avg.toFixed(0)}s, after ${after.n}/20 avg ${after.avg.toFixed(0)}s`);
+  const slow = escapes(true, 1, 150);
+  check('free drive: you still cannot get away driving slower than the cops', slow.n === 0, `${slow.n}/20`);
+  // Backup: where each new cruiser first appears (fair: beyond the 16000-unit escape range).
+  const spawnGaps = (fair: boolean) => {
+    const gaps: number[] = [];
+    for (let seed = 1; seed <= 10; seed++) {
+      const m = make(3, seed); m.fairEscape = fair;
+      m.startPursuit({ position: 1000, playerX: 0, speedKph: 200 });
+      const seen = new Set(m.activeUnits);
+      run(m, 120, 200, 0, (p, _t, mm) => {
+        mm.bust = 0; // never caught, so the chase lasts
+        noCops(p, _t, mm);
+        for (const u of mm.activeUnits) if (!seen.has(u)) { seen.add(u); if (u.mode !== 'parked') gaps.push(-mm.rel(u.z, p.position)); }
+      });
+    }
+    return gaps;
+  };
+  const oldGaps = spawnGaps(false), newGaps = spawnGaps(true);
+  check('free drive: backup cars arrive beyond escape range (they used to arrive inside it)', newGaps.length > 0 && Math.min(...newGaps) > 16000 && Math.max(...oldGaps) < 16000, `${newGaps.length} backups, closest ${(Math.min(...newGaps) / UNITS_PER_METRE * 3.28).toFixed(0)} ft (was ${(Math.min(...oldGaps) / UNITS_PER_METRE * 3.28).toFixed(0)} ft)`);
+  // Weaving through traffic: flat out, but slowed to 99 mph for 1.5 seconds every 6.
+  const weave = (fair: boolean) => {
+    let n = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const m = make(1, seed); m.fairEscape = fair;
+      m.startPursuit({ position: 1000, playerX: 0, speedKph: 215 });
+      const r = run(m, 180, 215, 0, (p, tt, mm) => { noCops(p, tt, mm); p.speedKph = tt % 6 < 1.5 ? 160 : 215; });
+      if (r.result?.outcome === 'escaped') n++;
+    }
+    return n;
+  };
+  const wb = weave(false), wa = weave(true);
+  check('free drive: weaving through traffic you get away more often', wa > wb && wa >= 16, `before ${wb}/20, after ${wa}/20`);
+}
+
 console.log(failures === 0 ? '\nALL POLICE CHECKS PASSED' : `\n${failures} POLICE CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

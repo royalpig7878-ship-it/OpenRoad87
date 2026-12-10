@@ -706,6 +706,7 @@ export class RoadTestScene extends Phaser.Scene {
       obstacles: () => this.traffic.cars,
     });
     this.police.enabled = this.lawOn;
+    this.police.fairEscape = !this.challengeDef; // free drive: an easier chase to get away from
     this.traffic.extras = this.police.units;
     this.policeView = new TrafficRenderer(this, this.road, this.cfg, this.cache.json.get('traffic_meta') as Record<string, TrafficArtInfo>, this.police.units.length);
     this.scenery = new SceneryRenderer(this, this.road, this.cfg, this.sceneryArt);
