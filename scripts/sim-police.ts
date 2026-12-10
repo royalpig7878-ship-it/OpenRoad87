@@ -254,5 +254,25 @@ console.log('--- mirror, cooldown, toggle ---');
   check('same seed gives the same pursuit', JSON.stringify(a.result) === JSON.stringify(b.result));
 }
 
+console.log('--- cop warning panel ---');
+{
+  // Driving at or under the limit never puts the cop panel up; speeding near a cop does, but not all the time.
+  const share = (kph: number) => {
+    const m = make(1, 7, 105);
+    let pos = 0, shown = 0, t = 0;
+    for (; t < 300; t += DT) {
+      pos = (pos + kph * WORLD_UNITS_PER_KPH * DT) % TRACK;
+      m.update(DT, { position: pos, playerX: 0, speedKph: kph });
+      if (m.state === 'idle' && ((m.watched && kph > m.speedLimitKph) || m.heat > 2)) shown += DT;
+      if (m.state !== 'idle') m.reset();
+    }
+    return shown / t;
+  };
+  const legal = Math.max(share(65), share(90), share(104));
+  const fast = share(150);
+  check('cop panel stays away when driving legally', legal === 0, `${Math.round(legal * 100)}%`);
+  check('speeding near cops shows the panel, but not constantly', fast > 0.05 && fast < 0.6, `${Math.round(fast * 100)}%`);
+}
+
 console.log(failures === 0 ? '\nALL POLICE CHECKS PASSED' : `\n${failures} POLICE CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

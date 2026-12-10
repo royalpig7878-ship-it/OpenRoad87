@@ -49,9 +49,10 @@ export class PursuitHud {
 
     if (police.enabled) {
       if (police.state === 'idle') {
-        // Only shown when a cop can see you (or still remembers you): no cop around, no meter.
+        // Only shown when it matters: a cop can see you speeding, or you still have heat. Driving legally past a cop
+        // shows nothing (it used to stay up most of the time, as patrol cars cruise along with you).
         const speeding = playerSpeedKph > police.speedLimitKph;
-        if (police.watched || police.heat > 2) {
+        if ((police.watched && speeding) || police.heat > 2) {
           // Speed-limit sign.
           g.fillStyle(0xffffff, 1).fillRoundedRect(24, 38, 44, 44, 6).lineStyle(3, 0xd02020, 1).strokeRoundedRect(24, 38, 44, 44, 6);
           limit = `${Math.round(kphToMph(police.speedLimitKph))}`;
@@ -60,7 +61,7 @@ export class PursuitHud {
           g.fillStyle(0x000000, 0.75).fillRect(78, 46, 154, 36);
           g.fillStyle(0x2a2a34, 1).fillRect(84, 66, 142, 10);
           g.fillStyle(frac > 0.7 ? 0xff3030 : 0xffb020, 1).fillRect(84, 66, 142 * frac, 10);
-          title = police.watched && speeding ? `COP SEES YOU  ${Math.round(kphToMph(playerSpeedKph))} MPH` : police.watched ? 'COP NEARBY' : 'HEAT';
+          title = police.watched && speeding ? `COP SEES YOU  ${Math.round(kphToMph(playerSpeedKph))} MPH` : police.watched ? 'COP NEARBY - SLOW DOWN' : 'COP LOST YOU - COOLING OFF';
           titleColor = police.watched && speeding ? (flash ? '#ff6050' : '#ffffff') : Colors.yellow;
         }
       } else if (police.state === 'pursuit') {

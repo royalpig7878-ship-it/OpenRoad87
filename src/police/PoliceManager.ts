@@ -80,6 +80,8 @@ const COOLDOWN_AFTER = 12;
 /** A cop sees you this far ahead of it (about 105 m) and this far after you pass it (about 30 m). */
 export const SIGHT_AHEAD = 40000;
 export const SIGHT_BEHIND = 11000;
+/** A patrol car driving ahead of you only spots you in its mirror this close (about 58 m): it is not watching the road behind. */
+export const PATROL_SIGHT_AHEAD = 22000;
 /** Heat a cop that saw you keeps for a moment after you leave its sight, and how fast it then fades. */
 const HEAT_FADE = 10;
 /** Speed traps: a cruiser parked on the shoulder every so often (seconds between them). */
@@ -318,7 +320,7 @@ export class PoliceManager {
   /** Can this idle cop see the player? (Close ahead of it, or just passed.) */
   private sees(u: PoliceUnit, player: PlayerSample): boolean {
     const rel = this.rel(u.z, player.position); // > 0: cop is ahead of the player
-    return rel <= SIGHT_AHEAD && rel >= -SIGHT_BEHIND;
+    return rel <= (u.mode === 'patrol' ? PATROL_SIGHT_AHEAD : SIGHT_AHEAD) && rel >= -SIGHT_BEHIND;
   }
 
   private updateIdle(dt: number, player: PlayerSample, inc: Incidents, ev: PoliceEvents): void {
