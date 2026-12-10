@@ -213,12 +213,12 @@ console.log('--- polish: bridges, one-sided barriers, weather ---');
 console.log('--- dynamic weather and wipers ---');
 {
   const DT = 1 / 60;
-  let wet = 0, total = 0, jump = 0, sunny = 0, changes = 0, drives = 0;
+  let wet = 0, total = 0, jump = 0, sunny = 0, changes = 0, drives = 0, twice = 0;
   const seen = new Set<WeatherKind>();
   for (let seed = 1; seed <= 40; seed++) {
     const rng = new Rng(seed);
     const w = new DynamicWeather('forest', () => rng.next());
-    let kind = w.kind, rain = w.rain, gloom = w.gloom, changed = false;
+    let kind = w.kind, rain = w.rain, gloom = w.gloom, changed = false, spells = rain > 0.05 ? 1 : 0, raining = rain > 0.05;
     for (let t = 0; t < 180; t += DT) {
       w.update(DT, 'forest');
       seen.add(w.kind);
@@ -227,13 +227,17 @@ console.log('--- dynamic weather and wipers ---');
       rain = w.rain; gloom = w.gloom;
       total++;
       if (rain > 0.05) wet++;
+      if (rain > 0.05 && !raining) spells++;
+      raining = rain > 0.05;
       if (rain > 0.05 && gloom < 0.25) sunny++;
     }
     if (changed) drives++;
+    if (spells > 1) twice++;
   }
   check('every kind of weather turns up', seen.size === Object.keys(WEATHER_KINDS).length, `(${[...seen].join(', ')})`);
-  check('the weather changes during a three-minute drive', drives === 40, `(${(changes / 40).toFixed(1)} changes a drive)`);
-  check('it rains some of the time, not most of it', wet / total > 0.15 && wet / total < 0.65, `(${Math.round((wet / total) * 100)}% wet in the forest)`);
+  check('most drives stay clear; some get weather', drives >= 6 && drives <= 22, `(${drives} of 40 drives have weather)`);
+  check('it never rains twice in one drive', twice === 0, `(${twice} drives)`);
+  check('it rains some of the time, not most of it', wet / total > 0.03 && wet / total < 0.3, `(${Math.round((wet / total) * 100)}% wet in the forest)`);
   check('weather ramps instead of jumping', jump < 0.005, `(largest step ${jump.toFixed(4)})`);
   check('it never rains from a clear sky', sunny === 0);
   const wetIn = (id: string) => { let n = 0; for (let s = 1; s <= 60; s++) { const r = new Rng(s); const w = new DynamicWeather(id, () => r.next()); for (let t = 0; t < 180; t += 0.1) { w.update(0.1, id); if (w.rain > 0.05) n++; } } return n; };

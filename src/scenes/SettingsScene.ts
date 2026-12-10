@@ -95,7 +95,7 @@ export class SettingsScene extends Phaser.Scene {
       { label: 'TOUCH STEERING', value: () => s().steerMode.toUpperCase(), adjust: (d) => this.set({ steerMode: cycle(['buttons', 'wheel'] as const, s().steerMode, d) }) },
       { label: 'TOUCH OPACITY', value: () => pct(s().touchOpacity), adjust: (d) => this.set({ touchOpacity: Math.min(0.9, Math.max(0.2, Math.round((s().touchOpacity + d * 0.1) * 10) / 10)) }) },
       { label: 'GRAPHICS QUALITY', value: () => s().quality.toUpperCase(), adjust: (d) => this.set({ quality: cycle(['auto', 'high', 'medium', 'low'] as const, s().quality, d) }) },
-      { label: 'PIXEL SCALING', value: () => (s().pixelScaling === 'even' ? 'EVEN' : 'ORIGINAL'), adjust: () => this.set({ pixelScaling: s().pixelScaling === 'even' ? 'original' : 'even' }) },
+      { label: 'SHARP PIXELS', value: () => (s().pixelScaling === 'even' ? 'ON' : 'OFF'), adjust: () => this.set({ pixelScaling: s().pixelScaling === 'even' ? 'original' : 'even' }) },
       {
         label: 'FULLSCREEN',
         // iPhone Safari cannot do fullscreen, so say so instead of offering a button that does nothing.
@@ -109,7 +109,6 @@ export class SettingsScene extends Phaser.Scene {
       { label: 'EXPORT SAVE (COPY)', value: null, act: () => this.exportSave() },
       { label: 'IMPORT SAVE (PASTE)', value: null, act: () => this.importSave() },
       { label: this.confirmReset > 0 ? 'TAP AGAIN TO ERASE PROGRESS' : 'RESET PROGRESS', value: null, danger: true, act: () => this.resetProgress() },
-      { label: '< BACK TO MENU', value: null, act: () => this.back() },
     ];
   }
 
@@ -324,12 +323,12 @@ export class SettingsScene extends Phaser.Scene {
 
     // Status line: when it was last saved and where.
     const sm = saveManager;
-    let status = sm.lastError ? `SAVE FAILED: ${sm.lastError.toUpperCase()}` : sm.lastSavedAt ? `SAVED ${new Date(sm.lastSavedAt).toLocaleTimeString('en-GB')}  (${sm.backendName})` : `AUTOSAVE ON  (${sm.backendName})`;
+    let status = sm.lastError ? `SAVE FAILED: ${sm.lastError.toUpperCase()}` : sm.lastSavedAt ? `GAME SAVED AT ${new Date(sm.lastSavedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : 'YOUR GAME SAVES BY ITSELF';
     if (sm.backendName === 'memory') status = 'BROWSER STORAGE IS BLOCKED: PROGRESS LASTS ONLY WHILE THIS PAGE IS OPEN';
     this.text(480, 468, status, 12, sm.lastError || sm.backendName === 'memory' ? '#ff7a6a' : Colors.grey, false).setOrigin(0.5, 0);
     if (this.toastTime > 0 && this.toast) this.text(480, 486, this.toast, 18, '#60ff90').setOrigin(0.5, 0);
     const hint = this.capturing ? 'PRESS THE NEW KEY  -  ESC CANCELS' : 'UP/DOWN SELECT   LEFT/RIGHT CHANGE   ENTER ACT   ESC BACK   |   TAP ROWS AND < >';
-    this.text(480, 512, hint, 12, Colors.grey, false).setOrigin(0.5, 0);
+    this.text(480, 512, hint, 12, '#c8c4d8', false).setOrigin(0.5, 0);
     // A big BACK button (the old small text in the corner was hard to hit on a phone).
     const backBg = this.add.rectangle(14, 8, 132, 46, 0x2a2550, 0.95).setOrigin(0, 0).setStrokeStyle(2, 0xffd23f);
     backBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.back());

@@ -33,7 +33,7 @@ export const Colors = {
   red: '#e8344a',
   cyan: '#4de1ff',
   white: '#f4f0e6',
-  grey: '#8a8798',
+  grey: '#a8a4bc',
   dark: '#14102a',
 } as const;
 

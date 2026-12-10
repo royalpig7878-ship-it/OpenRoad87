@@ -72,7 +72,7 @@ export class PursuitHud {
         titleX = 74;
         titleY = 44;
         titleSize = 20;
-        sub = `${police.level.name.toUpperCase()}  UNITS ${police.activeCount}  ${nearestBehind < 1e8 ? Math.round((nearestBehind / 381) | 0) + ' M' : ''}`;
+        sub = `${police.level.name.toUpperCase()}  UNITS ${police.activeCount}  ${nearestBehind < 1e8 ? Math.round(((nearestBehind / 381) * 3.28084) / 10) * 10 + ' FT' : ''}`;
         // Arrest (red) and escape (green) progress.
         g.fillStyle(0x000000, 0.75).fillRect(24, 100, 330, 24);
         g.fillStyle(0x2a2a34, 1).fillRect(30, 104, 150, 7).fillRect(30, 113, 150, 7);

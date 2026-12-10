@@ -8,7 +8,8 @@ import { getProfile } from '../economy/currentProfile';
 import { addMoney, buyUpgrade, buyVehicle, effectiveSpec, fuelLevel, fullRepairCost, gasUp, gasUpCost, nextUpgradeCost, owns, repair, selectVehicle } from '../economy/Profile';
 import { MAX_UPGRADE_LEVEL, UPGRADES, UPGRADE_KEYS, UpgradeKey } from '../economy/UpgradeData';
 import { STAT_MAX, applyUpgrades } from '../economy/VehicleTuning';
-import { kphToMph } from '../systems/units';
+import { kphToMph, litresToGallons } from '../systems/units';
+import { performanceOf } from '../vehicles/Performance';
 import { startDrive } from './startDrive';
 
 type Mode = 'showroom' | 'workshop';
@@ -18,13 +19,15 @@ const PANEL = { x: 600, y: 56, w: 344, h: 440 };
 const ROW = 36;
 const SHIFT_X = -180; // scenes are shifted left so the car sits on the left 60% and the panel covers the rest
 
-const STATS: { label: string; get: (s: VehicleSpec) => number; max: number; fmt: (v: number) => string }[] = [
-  { label: 'SPEED', get: (s) => s.topSpeedKph, max: STAT_MAX.topSpeedKph, fmt: (v) => `${Math.round(kphToMph(v))} MPH` },
-  { label: 'ACCEL', get: (s) => s.acceleration, max: STAT_MAX.acceleration, fmt: (v) => v.toFixed(0) },
-  { label: 'HANDLING', get: (s) => s.handling, max: STAT_MAX.handling, fmt: (v) => v.toFixed(2) },
-  { label: 'BRAKING', get: (s) => s.braking, max: STAT_MAX.braking, fmt: (v) => v.toFixed(0) },
-  { label: 'FUEL', get: (s) => s.fuelCapacity, max: STAT_MAX.fuelCapacity, fmt: (v) => `${Math.round(v)} L` },
-  { label: 'TOUGH', get: (s) => s.damageResistance, max: STAT_MAX.damageResistance, fmt: (v) => v.toFixed(2) },
+/** Car stats in plain numbers: real figures where there is one (measured by driving the car), otherwise a score out of 10. */
+const outOf10 = (v: number, max: number) => `${(Math.round((v / max) * 100) / 10).toFixed(1)} / 10`;
+const STATS: { label: string; get: (s: VehicleSpec) => number; max: number; fmt: (s: VehicleSpec) => string }[] = [
+  { label: 'TOP SPEED', get: (s) => s.topSpeedKph, max: STAT_MAX.topSpeedKph, fmt: (s) => `${Math.round(kphToMph(s.topSpeedKph))} MPH` },
+  { label: '0-60 MPH', get: (s) => s.acceleration, max: STAT_MAX.acceleration, fmt: (s) => `${performanceOf(s).zeroToSixty.toFixed(1)} SEC` },
+  { label: 'GRIP', get: (s) => s.handling, max: STAT_MAX.handling, fmt: (s) => outOf10(s.handling, STAT_MAX.handling) },
+  { label: 'STOPS IN', get: (s) => s.braking, max: STAT_MAX.braking, fmt: (s) => `${Math.round(performanceOf(s).stopFeet)} FT` },
+  { label: 'FUEL TANK', get: (s) => s.fuelCapacity, max: STAT_MAX.fuelCapacity, fmt: (s) => `${Math.round(litresToGallons(s.fuelCapacity))} GAL` },
+  { label: 'TOUGHNESS', get: (s) => s.damageResistance, max: STAT_MAX.damageResistance, fmt: (s) => outOf10(s.damageResistance, STAT_MAX.damageResistance) },
 ];
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -256,7 +259,7 @@ export class GarageScene extends Phaser.Scene {
     // Footer buttons and hints.
     this.button(PANEL.x + 90, 468, 'DRIVE', () => void this.drive(), owns(p, p.selectedVehicle), 0.62);
     this.button(PANEL.x + 254, 468, 'BACK', () => this.back(), true, 0.62);
-    this.text(16, 520, 'ARROWS select   TAB showroom/workshop   ENTER act   D drive   ESC back' + (import.meta.env.DEV ? '   C dev cash' : ''), 11, Colors.grey, false);
+    this.text(16, 520, 'ARROWS select   TAB showroom/workshop   ENTER act   D drive   ESC back' + (import.meta.env.DEV ? '   C dev cash' : ''), 12, '#c8c4d8', false);
   }
 
   private tab(x: number, label: string, mode: Mode): void {
@@ -283,14 +286,14 @@ export class GarageScene extends Phaser.Scene {
       const y = 126 + Math.floor(i / 2) * 36;
       const cur = st.get(tuned) / st.max;
       this.text(x, y, st.label, 12, Colors.grey);
-      this.text(x + 120, y, st.fmt(st.get(tuned)), 12, Colors.white);
+      this.text(x + 100, y, st.fmt(tuned), 12, Colors.white);
       this.rect(x, y + 16, 250, 8, 0x000000, 0.7);
       this.rect(x, y + 16, 250 * Math.min(1, cur), 8, 0x4de1ff);
       if (preview) {
         const next = Math.min(1, st.get(preview) / st.max);
         if (next > cur + 0.001) {
           this.rect(x + 250 * Math.min(1, cur), y + 16, 250 * (next - Math.min(1, cur)), 8, 0x60ff90);
-          this.text(x + 190, y, `+${st.fmt(st.get(preview) - st.get(tuned)).replace(/^-/, '')}`, 12, '#60ff90');
+          this.text(x + 184, y, `> ${st.fmt(preview)}`, 12, '#60ff90');
         }
       }
     });

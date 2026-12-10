@@ -1,5 +1,6 @@
 import { getSettings, updateSettings } from '../save/Settings';
 import { MusicPlayer } from './MusicPlayer';
+import { SongPlayer, parseSongList } from './SongPlayer';
 import { TrackId } from './MusicData';
 import { playSfx, SfxName, SfxOpts } from './Sfx';
 
@@ -13,6 +14,9 @@ import { playSfx, SfxName, SfxOpts } from './Sfx';
  * Browsers only allow audio after a user gesture, so the context is created on the first key press, click or
  * touch. Until then every call is a harmless no-op (and a requested music track starts as soon as audio unlocks).
  */
+/** Which song file stands in for each built-in tune (see public/assets/audio/music/README.txt). */
+const SONG_FOR_TRACK: Record<TrackId, string> = { menu: 'menu', arcade: 'drive', pursuit: 'pursuit' };
+
 class AudioManager {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -20,6 +24,10 @@ class AudioManager {
   private musicBus: GainNode | null = null;
   private music: MusicPlayer | null = null;
   private wantedTrack: TrackId | null = null;
+  private wantedSongs: string[] = [];
+  /** Song files (public/assets/audio/music, listed in songs.json). They replace the built-in tunes. */
+  private songs: SongPlayer | null = null;
+  private songsLoaded: Promise<void> | null = null;
   private duck = 1;
   private listening = false;
 
@@ -33,6 +41,7 @@ class AudioManager {
       if (!this.ctx) return;
       if (document.hidden) void this.ctx.suspend();
       else if (this.unlocked) void this.ctx.resume();
+      this.songs?.setPaused(document.hidden);
     });
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyX' && !e.repeat) this.toggleMute();
@@ -60,11 +69,14 @@ class AudioManager {
         comp.ratio.value = 6;
         this.master.connect(comp).connect(this.ctx.destination);
         this.music = new MusicPlayer(this.ctx, this.musicBus);
+        this.songs = new SongPlayer(this.ctx, this.musicBus);
+        this.songs.onMissing = () => this.startMusic();
         this.applySettings();
       }
       void this.ctx.resume();
       this.unlocked = true;
-      if (this.wantedTrack) this.music?.play(this.wantedTrack);
+      this.songsLoaded ??= this.loadSongList();
+      this.startMusic();
     } catch {
       // No audio available: the game stays silent.
     }
@@ -107,13 +119,50 @@ class AudioManager {
   }
 
   /** Starts a music track (or stops it with null). Remembered if audio is still locked. */
-  playMusic(id: TrackId | null): void {
+  playMusic(id: TrackId | null, songs: string[] = []): void {
+    const same = id === this.wantedTrack && songs.length === this.wantedSongs.length && songs.every((s, i) => s === this.wantedSongs[i]);
+    if (same) return;
     this.wantedTrack = id;
-    this.music?.play(id);
+    this.wantedSongs = songs;
+    this.startMusic();
+  }
+
+  /** The first song file that exists for this moment (the given names, then the track's own), or null. */
+  private songFor(id: TrackId | null, names: string[]): string | null {
+    const all = [...names, ...(id ? [SONG_FOR_TRACK[id]] : [])];
+    return all.find((n) => this.songs?.has(n)) ?? null;
+  }
+
+  private startMusic(): void {
+    if (!this.ctx || !this.music || !this.musicBus) return;
+    const name = this.songFor(this.wantedTrack, this.wantedSongs);
+    if (name) this.music.play(null);
+    else this.music.play(this.wantedTrack);
+    this.songs?.play(name);
+  }
+
+  private async loadSongList(): Promise<void> {
+    try {
+      const r = await fetch('assets/audio/music/songs.json');
+      if (r.ok) this.songs?.setList(parseSongList(await r.json()));
+    } catch {
+      // No song list: the built-in tunes play.
+    }
+    this.startMusic();
+  }
+
+  /** Title of the song file playing now (null for the built-in tunes or silence). */
+  get songTitle(): string | null {
+    return this.songs?.title ?? null;
+  }
+
+  /** Skips to the next song (the free-drive radio). */
+  skipSong(): void {
+    this.songs?.skip();
   }
 
   get currentTrack(): TrackId | null {
-    return this.music?.playing ?? this.wantedTrack;
+    return this.songs?.playing ? this.wantedTrack : this.music?.playing ?? this.wantedTrack;
   }
 
   /** Lowers music (e.g. to 0.5 while driving so engine and sirens stay clear). */

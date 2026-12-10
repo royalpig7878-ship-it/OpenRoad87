@@ -136,6 +136,25 @@ export class ArcadeSession {
     return { total: Math.max(0, lines.reduce((s, l) => s + l.value, 0)), lines };
   }
 
+  /** The score you are on course for: a time trial also counts the rest of the way and the time it should leave. */
+  get projectedScore(): number {
+    let s = this.score;
+    const d = this.def;
+    if (d.kind === 'time_trial' && d.targetM && this.phase !== 'finished') {
+      const rest = Math.max(0, d.targetM - this.distanceM);
+      const pace = Math.max(15, this.distanceM / Math.max(1, this.elapsed));
+      s += rest * SCORE.perMetre + Math.max(0, this.timeLeft - rest / pace) * SCORE.perSecondLeft;
+    }
+    return s;
+  }
+
+  /** The medal you are on course for, if you meet the goal (reaching the finish or getting away is always worth bronze). */
+  get projectedMedal(): Medal {
+    if (this.phase === 'finished') return this.result?.medal ?? 'none';
+    const m = medalFor(this.def, this.projectedScore);
+    return m === 'none' && this.def.kind !== 'distance' && this.def.kind !== 'checkpoint' ? 'bronze' : m;
+  }
+
   /** Advance one frame. Returns what happened so the scene can react (popups, gates, results). */
   update(dtRaw: number, f: ArcadeFrame): ArcadeEvents {
     const dt = Math.min(0.05, Math.max(0, dtRaw));

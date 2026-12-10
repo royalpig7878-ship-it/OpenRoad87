@@ -11,7 +11,7 @@ import { getProfile } from '../economy/currentProfile';
 import { effectiveSpec, fuelLevel } from '../economy/Profile';
 import { getVehicle } from '../vehicles/VehicleRoster';
 import { startDrive } from './startDrive';
-import { kphToMph } from '../systems/units';
+import { kphToMph, fmtMiles } from '../systems/units';
 
 const ROW_H = 60;
 /** Locked jobs: quiet but still readable. */
@@ -155,8 +155,10 @@ export class CareerScene extends Phaser.Scene {
     this.text(24, 46, `${champion ? 'KING OF THE ROAD' : rank.name}   REP ${p.reputation}`, 13, champion ? Colors.yellow : Colors.cyan);
     if (rank.next && !champion) {
       const from = RANKS[rank.index].rep;
-      this.rect(190, 50, 130, 8, 0x000000, 0.8);
-      this.rect(190, 50, 130 * Math.max(0, Math.min(1, (p.reputation - from) / (rank.next.rep - from))), 8, 0x4de1ff);
+      // How far to the next rank.
+      this.rect(190, 49, 130, 10, 0x1c1a34, 1, 0x4a4880);
+      this.rect(191, 50, 128 * Math.max(0, Math.min(1, (p.reputation - from) / (rank.next.rep - from))), 8, 0x4de1ff);
+      this.text(190, 34, `${rank.next.rep - p.reputation} MORE REP TO ${rank.next.name}`, 10, '#c8c4d8', false);
     }
     const recs = JOBS.map((j) => p.completedJobs[j.id]).filter(Boolean);
     this.text(346, 14, `JOBS ${recs.length}/${JOBS.length}   GOLD ${recs.filter((r) => r.medal === 'gold').length}   STARS ${recs.filter((r) => r.bonus).length}   RIVALS ${rivalsBeaten(p.completedJobs)}/${RIVALS.length}`, 13, Colors.white);
@@ -206,11 +208,13 @@ export class CareerScene extends Phaser.Scene {
       this.star(312, y + 38, !!rec?.bonus);
     });
     const cleared = jobs.filter((j) => p.completedJobs[j.id]).length;
-    this.text(24, 420, chapter.blurb, 12, Colors.white, false, 300);
-    this.text(24, 462, `${cleared} OF ${jobs.length} ${chapter.id === 'rivals' ? 'BEATEN' : 'CLEARED'}`, 12, cleared === jobs.length ? Colors.yellow : Colors.grey);
-    if (chapter.id === 'daily') this.text(24, 400, `ALL 3: +${money(DAILY_SWEEP * (p.daily?.tier ?? 1))}   NEW JOBS IN ${hoursLeft()} H`, 12, '#60ff90');
-    this.rect(170, 466, 156, 8, 0x000000, 0.8);
-    this.rect(170, 466, (156 * cleared) / jobs.length, 8, accent);
+    // Chapter notes sit right under the list (they used to float at the bottom, leaving a gap under short lists).
+    const by = 112 + jobs.length * ROW_H + 8;
+    this.text(24, by, chapter.blurb, 12, Colors.white, false, 300);
+    this.text(24, by + 42, `${cleared} OF ${jobs.length} ${chapter.id === 'rivals' ? 'BEATEN' : 'CLEARED'}`, 12, cleared === jobs.length ? Colors.yellow : Colors.grey);
+    if (chapter.id === 'daily') this.text(24, by + 64, `ALL 3: +${money(DAILY_SWEEP * (p.daily?.tier ?? 1))}   NEW JOBS IN ${hoursLeft()} H`, 12, '#60ff90');
+    this.rect(170, by + 46, 156, 8, 0x1c1a34, 1, 0x4a4880);
+    this.rect(170, by + 46, (156 * cleared) / jobs.length, 8, accent);
 
     // Details.
     const job = jobs[this.cursor];
@@ -225,7 +229,7 @@ export class CareerScene extends Phaser.Scene {
     this.text(X + 16, 170, job.blurb, 13, Colors.white, false, c.rival ? 400 : 560);
     if (c.rival && this.textures.exists(`rival_${c.rival}_back`)) this.view.add(this.add.image(X + 506, 166, `rival_${c.rival}_back`));
 
-    const rules = [`TIME ${c.timeLimit} S`, c.targetM ? `${(c.targetM / 1000).toFixed(1)} KM` : '', c.speed ? `KEEP ABOVE ${Math.round(kphToMph(c.speed.minKph))} MPH` : '', c.police ? `POLICE LEVEL ${c.police.level}` : '', `TRAFFIC ${c.trafficLevel.toUpperCase()}`, c.weather ? `WEATHER ${c.weather.toUpperCase()}` : ''].filter(Boolean).join('   ');
+    const rules = [`TIME ${c.timeLimit} S`, c.targetM ? fmtMiles(c.targetM, 1) : '', c.speed ? `KEEP ABOVE ${Math.round(kphToMph(c.speed.minKph))} MPH` : '', c.police ? `POLICE LEVEL ${c.police.level}` : '', `TRAFFIC ${c.trafficLevel.toUpperCase()}`, c.weather ? `WEATHER ${c.weather.toUpperCase()}` : ''].filter(Boolean).join('   ');
     this.text(X + 16, 214, rules, 12, Colors.white);
     const unlocked = isEnvUnlocked(p.reputation, env.id);
     this.text(X + 16, 234, `ROAD: ${env.name.toUpperCase()}${unlocked ? '' : `  (LOCKED - REP ${ENV_UNLOCK_REP[env.id]})`}`, 12, unlocked ? Colors.white : '#ff9a4a');
@@ -242,19 +246,19 @@ export class CareerScene extends Phaser.Scene {
     this.text(X + 310, 262, first ? 'PAY (FIRST CLEAR)' : rematch ? `PAY (REMATCH ${rematch})` : 'PAY (REPLAY)', 12, Colors.grey);
     (['bronze', 'silver', 'gold'] as const).forEach((m, i) => {
       this.rect(X + 310, 283 + i * 20, 12, 12, MEDAL_COLOR[m], 1, 0x555566);
-      this.text(X + 330, 281 + i * 20, `${m.toUpperCase()} ${c.medals[m].toLocaleString('en-US')} = ${money(payFor(job, m, first, rematch))} +${repFor(job, m, first)} REP`, 11, Colors.white, false);
+      this.text(X + 330, 281 + i * 20, `${m.toUpperCase()}  ${money(payFor(job, m, first, rematch))}  +${repFor(job, m, first)} REP`, 11, Colors.white, false);
     });
     this.star(X + 316, 353, !!rec?.bonus);
     this.text(X + 330, 346, `BONUS: ${bonusText(job.bonus)}${rec?.bonus ? '  DONE' : `  +${money(Math.round((job.pay * BONUS_PAY) / 10) * 10)}`}`, 11, rec?.bonus ? '#60ff90' : Colors.yellow);
 
-    if (rec) this.text(X + 16, 380, `BEST: ${rec.medal.toUpperCase()}  ${rec.score.toLocaleString('en-US')} PTS  (CLEARED ${rec.count}X)`, 13, '#60ff90');
+    if (rec) this.text(X + 16, 380, `BEST: ${rec.medal.toUpperCase()} MEDAL  (CLEARED ${rec.count}X)`, 13, '#60ff90');
     const msg = this.notice || (st.state === 'available' ? 'READY' : st.reason);
     this.text(X + 16, 402, msg, 14, st.state === 'available' && !this.notice ? '#60ff90' : '#ff9a4a');
 
     this.button(X + 110, 456, c.rival ? 'RACE!' : 'START JOB', () => void this.start(), st.state === 'available', 0.75);
     this.button(X + 300, 456, 'GARAGE', () => this.scene.start(SceneKeys.Garage), true, 0.75);
     this.button(X + 490, 456, 'BACK', () => this.back(), true, 0.75);
-    this.text(16, 516, 'LEFT/RIGHT chapter   UP/DOWN job   ENTER start   G garage   ESC back', 11, Colors.grey, false);
+    this.text(16, 516, 'LEFT/RIGHT chapter   UP/DOWN job   ENTER start   G garage   ESC back', 12, '#c8c4d8', false);
   }
 
   /** The bonus-goal star: gold once earned. */

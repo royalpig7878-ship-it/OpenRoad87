@@ -40,7 +40,7 @@ export interface ChallengeDef {
 export const CHALLENGES: ChallengeDef[] = [
   {
     id: 'time_trial', name: 'Time Trial', kind: 'time_trial',
-    blurb: 'Reach the finish line 3 km away before time runs out. Spare time is worth points.',
+    blurb: 'Reach the finish line 1.9 miles away before time runs out. The more time you have left, the better the medal.',
     env: 'mountain', timeLimit: 95, targetM: 3000, trafficLevel: 'easy',
     medals: { bronze: 3000, silver: 3900, gold: 5200 },
   },

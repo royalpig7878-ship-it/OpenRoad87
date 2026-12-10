@@ -1,13 +1,14 @@
 import Phaser from 'phaser';
 import { audio } from '../audio/AudioManager';
 import { SceneKeys, TextureKeys, Colors, FONT } from '../core/config';
-import { CHALLENGES, ChallengeDef } from '../arcade/Challenges';
+import { ARCADE_MEDAL_PAY, CHALLENGES, ChallengeDef, Medal } from '../arcade/Challenges';
+import { medalFor } from '../arcade/ArcadeSession';
 import { ENVIRONMENTS, getEnvironment } from '../road/environments/Environments';
 import { getProfile } from '../economy/currentProfile';
 import { bestScore } from '../economy/Profile';
 import { getVehicle } from '../vehicles/VehicleRoster';
 import { startDrive } from './startDrive';
-import { kphToMph } from '../systems/units';
+import { fmtMiles, kphToMph } from '../systems/units';
 
 const PANEL = { x: 330, y: 70, w: 600, h: 410 };
 /** Centres of the road picker's arrow buttons, from the panel's left edge. */
@@ -125,7 +126,8 @@ export class ArcadeMenuScene extends Phaser.Scene {
       });
       this.text(28, y + 8, c.name.toUpperCase(), 17, Colors.white);
       const best = bestScore(p, c.id);
-      this.text(28, y + 31, best ? `BEST ${best.toLocaleString('en-US')}` : 'NO SCORE YET', 12, best ? Colors.yellow : Colors.grey);
+      const bm = medalFor(c, best);
+      this.text(28, y + 31, bm !== 'none' ? `BEST: ${bm.toUpperCase()} MEDAL` : best ? 'NO MEDAL YET' : 'NOT DRIVEN YET', 12, bm !== 'none' ? Colors.yellow : Colors.grey);
       this.rect(288, y + 10, 16, 16, best >= c.medals.bronze ? parseInt(medalColor(c, best).slice(1), 16) : 0x1c1a2c, 1, 0x555566);
     });
 
@@ -136,7 +138,7 @@ export class ArcadeMenuScene extends Phaser.Scene {
     this.text(PANEL.x + 18, PANEL.y + 12, def.name.toUpperCase(), 26, Colors.yellow);
     this.text(PANEL.x + 18, PANEL.y + 50, def.blurb, 14, Colors.white, false);
     const rules: string[] = [`TIME  ${def.timeLimit} S${def.kind === 'checkpoint' ? ` (+${def.checkpoint!.bonusS} S PER GATE)` : ''}`];
-    if (def.targetM) rules.push(`DISTANCE  ${(def.targetM / 1000).toFixed(1)} KM`);
+    if (def.targetM) rules.push(`DISTANCE  ${fmtMiles(def.targetM, 1)}`);
     if (def.speed) rules.push(`MINIMUM SPEED  ${Math.round(kphToMph(def.speed.minKph))} MPH`);
     if (def.police) rules.push(`POLICE LEVEL ${def.police.level}${def.police.startPursuit ? ' - ALREADY CHASING YOU' : ''}`);
     rules.push(`TRAFFIC  ${def.trafficLevel.toUpperCase()}`);
@@ -153,16 +155,16 @@ export class ArcadeMenuScene extends Phaser.Scene {
     this.text(PANEL.x + 380, PANEL.y + 196, `LIMIT ${getEnvironment(env.id).speedLimitMph} MPH`, 12, Colors.grey);
 
     // Medals and high scores.
-    this.text(PANEL.x + 18, PANEL.y + 236, 'MEDALS', 13, Colors.grey);
-    const medals: [string, number, string][] = [['BRONZE', def.medals.bronze, '#d08850'], ['SILVER', def.medals.silver, '#d0d8e8'], ['GOLD', def.medals.gold, '#ffd23f']];
-    medals.forEach(([n, v, c], i) => this.text(PANEL.x + 18 + i * 130, PANEL.y + 256, `${n} ${v.toLocaleString('en-US')}`, 13, c));
-    this.text(PANEL.x + 18, PANEL.y + 288, 'HIGH SCORES', 13, Colors.grey);
+    this.text(PANEL.x + 18, PANEL.y + 236, 'MEDALS PAY', 13, Colors.grey);
+    const medals: [string, Medal, string][] = [['BRONZE', 'bronze', '#d08850'], ['SILVER', 'silver', '#d0d8e8'], ['GOLD', 'gold', '#ffd23f']];
+    medals.forEach(([n, m, c], i) => this.text(PANEL.x + 18 + i * 130, PANEL.y + 256, `${n} $${ARCADE_MEDAL_PAY[m]}`, 13, c));
+    this.text(PANEL.x + 18, PANEL.y + 288, 'YOUR BEST RUNS', 13, Colors.grey);
     const table = p.highScores[def.id] ?? [];
     if (table.length === 0) this.text(PANEL.x + 18, PANEL.y + 308, 'NONE YET - BE THE FIRST!', 13, Colors.white, false);
-    table.forEach((e, i) => this.text(PANEL.x + 18, PANEL.y + 308 + i * 18, `${i + 1}.  ${e.score.toLocaleString('en-US').padStart(8)}   ${getVehicle(e.vehicle).name.toUpperCase()}`, 13, i === 0 ? Colors.yellow : Colors.white, false));
+    table.forEach((e, i) => this.text(PANEL.x + 18, PANEL.y + 308 + i * 18, `${i + 1}.  ${medalFor(def, e.score).replace('none', 'no medal').toUpperCase().padEnd(9)}  ${getVehicle(e.vehicle).name.toUpperCase()}`, 13, i === 0 ? Colors.yellow : Colors.white, false));
 
     this.button(PANEL.x + 130, PANEL.y + PANEL.h - 28, 'START', () => void this.start(), 0.8);
     this.button(PANEL.x + 330, PANEL.y + PANEL.h - 28, 'BACK', () => this.back(), 0.8);
-    this.text(16, 520, 'UP/DOWN challenge   LEFT/RIGHT road   ENTER start   ESC back', 11, Colors.grey, false);
+    this.text(16, 520, 'UP/DOWN challenge   LEFT/RIGHT road   ENTER start   ESC back', 12, '#c8c4d8', false);
   }
 }

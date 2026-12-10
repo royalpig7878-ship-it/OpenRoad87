@@ -17,9 +17,11 @@ export interface GameSettings {
   pixelScaling: 'even' | 'original';
   /** Gearbox: automatic, or manual (shift buttons/keys). Only chosen here, not while driving. */
   transmission: 'auto' | 'manual';
+  /** Free-drive radio (plays all the songs, shuffled). */
+  radio: boolean;
 }
 
-export const DEFAULT_SETTINGS: GameSettings = { steerMode: 'buttons', touchControls: 'auto', touchOpacity: 0.5, quality: 'auto', masterVolume: 0.8, musicVolume: 0.6, sfxVolume: 0.9, muted: false, pixelScaling: 'even', transmission: 'auto' };
+export const DEFAULT_SETTINGS: GameSettings = { steerMode: 'buttons', touchControls: 'auto', touchOpacity: 0.5, quality: 'auto', masterVolume: 0.8, musicVolume: 0.6, sfxVolume: 0.9, muted: false, pixelScaling: 'even', transmission: 'auto', radio: true };
 
 /** Reads settings defensively: anything missing or invalid falls back to its default. */
 export function parseSettings(text: string | null | undefined): GameSettings {
@@ -44,6 +46,7 @@ export function parseSettings(text: string | null | undefined): GameSettings {
   if (typeof r.muted === 'boolean') out.muted = r.muted;
   if (r.pixelScaling === 'even' || r.pixelScaling === 'original') out.pixelScaling = r.pixelScaling;
   if (r.transmission === 'auto' || r.transmission === 'manual') out.transmission = r.transmission;
+  if (typeof r.radio === 'boolean') out.radio = r.radio;
   return out;
 }
 

@@ -16,11 +16,16 @@ import { ArcadeHud } from '../UI/ArcadeHud';
 import { GATE_ART, GateKind, clearGates, createGateTextures, placeGate } from '../arcade/Gates';
 import { recordScore } from '../economy/Profile';
 import { JobDef } from '../career/Jobs';
+import { FreeGigs } from '../systems/FreeGigs';
+import { GigHud } from '../UI/GigHud';
+import { RadioHud } from '../UI/RadioHud';
+import { RADIO } from '../audio/SongPlayer';
+import { rankFor } from '../career/Career';
 import { findJob, finishJob } from '../career/Daily';
 import { RivalCar } from '../career/RivalCar';
 import { getRival } from '../career/Rivals';
 import { makeRivalArt } from '../career/rivalArt';
-import { rematchLevel, rematchRival } from '../career/Career';
+import { payFor, streakBonus, rematchLevel, rematchRival } from '../career/Career';
 import { DynamicWeather } from '../systems/DynamicWeather';
 import { Windshield } from '../UI/Wipers';
 import { WeatherRenderer, lerpWeather, weatherForTime } from '../road/WeatherRenderer';
@@ -44,7 +49,7 @@ import { saveManager } from '../save/SaveManager';
 import { MuteButton } from '../UI/MuteButton';
 import { DriveAudio, EngineInit } from '../audio/DriveAudio';
 import { buildDriveFrame } from '../audio/driveFrame';
-import { kphToMph, mphToKph } from '../systems/units';
+import { kphToMph, mphToKph, litresToGallons } from '../systems/units';
 
 // Phaser names digit keys with words.
 const DIGIT_KEYS = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX'];
@@ -125,6 +130,13 @@ export class RoadTestScene extends Phaser.Scene {
   private rivalTag?: Phaser.GameObjects.Text;
   private arcadeHud?: ArcadeHud;
   private escapeCount = 0;
+  /** Cash picked up off the road this drive. */
+  private runCash = 0;
+  /** Free drive side gigs, and metres driven (for them). */
+  private gigs?: FreeGigs;
+  private gigHud?: GigHud;
+  private radioHud?: RadioHud;
+  private freeM = 0;
   private paused = false;
   private pauseText?: Phaser.GameObjects.Text;
   private finishTimer = 0;
@@ -185,6 +197,10 @@ export class RoadTestScene extends Phaser.Scene {
     this.rivalView = undefined;
     this.rivalTag = undefined;
     this.escapeCount = 0;
+    this.runCash = 0;
+    this.gigs = undefined;
+    this.gigHud = undefined;
+    this.radioHud = undefined;
     this.paused = false;
     this.finishTimer = 0;
     this.timeIndex = 0;
@@ -321,15 +337,68 @@ export class RoadTestScene extends Phaser.Scene {
       this.rivalTag?.destroy();
       this.pursuitHud.destroy();
       this.arcadeHud?.destroy();
+      this.gigHud?.destroy();
+      this.radioHud?.destroy();
       this.touch?.destroy();
     });
+    // Developer shortcuts (other roads, free repairs, police toggles...) only in development builds.
+    if (!import.meta.env.DEV) for (const k of ['T', 'B', 'K', 'N', 'L', 'Y', 'F', 'P', 'R', 'H', ...DIGIT_KEYS]) kb.removeAllListeners(`keydown-${k}`);
     if (this.challengeDef) this.setupArcade(this.challengeDef);
+    else {
+      this.gigs = new FreeGigs(Math.random, rankFor(getProfile().reputation).index);
+      this.gigHud = new GigHud(this);
+      this.freeM = 0;
+      // The car radio: every song, shuffled, one after another. O switches it on/off, I skips a song.
+      const toggleRadio = () => {
+        updateSettings({ radio: !getSettings().radio });
+        audio.sfx('uiSelect');
+      };
+      const nextSong = () => {
+        if (!getSettings().radio) return;
+        audio.skipSong();
+        audio.sfx('uiMove');
+      };
+      this.radioHud = new RadioHud(this, toggleRadio, nextSong);
+      kb.on('keydown-O', toggleRadio);
+      kb.on('keydown-I', nextSong);
+    }
+  }
+
+  /** Free drive: runs the side gigs and pays for the ones you manage. */
+  private stepGigs(dt: number, s: { speedKph: number; position: number }, nearMisses: number, hits: number): void {
+    this.freeM += (s.speedKph / 3.6) * dt;
+    const ev = this.gigs!.update(dt, { distanceM: this.freeM, speedKph: s.speedKph, nearMisses, hits, busy: this.police.state === 'pursuit' || this.police.state === 'busted' });
+    if (ev.offered) {
+      const g = ev.offered;
+      this.showPopup(`SIDE GIG: ${g.title}  $${g.reward}`, Colors.cyan);
+      this.driveAudio.sfx('checkpoint');
+      if (g.gateM !== undefined) placeGate(this.world.segments, s.position, this.cfg.segmentLength, g.gateM - this.freeM, 'gate_checkpoint');
+    }
+    if (ev.won) {
+      addMoney(getProfile(), ev.won.reward);
+      saveManager.requestSave();
+      this.runCash += ev.won.reward;
+      this.showPopup(`${ev.won.title} DONE!  +$${ev.won.reward}`, '#60ff90');
+      this.driveAudio.sfx('cash');
+      clearGates(this.world.segments);
+    }
+    if (ev.failed) {
+      this.showPopup(ev.failed.why, '#ff9a4a');
+      this.driveAudio.sfx('uiError');
+      clearGates(this.world.segments);
+    }
+    this.gigHud?.update(this.gigs!.gig, this.freeM);
   }
 
   /** Turns the drive scene into an arcade run: rules, HUD, gates, fixed traffic/police, no developer shortcuts. */
   private setupArcade(def: ChallengeDef): void {
     this.arcade = new ArcadeSession(def);
-    this.arcadeHud = new ArcadeHud(this);
+    const p = getProfile();
+    const job = this.job;
+    const rematch = rematchLevel(job, p.completedJobs);
+    const first = !!job && !p.completedJobs[job.id];
+    const streak = 1 + streakBonus(p.streak);
+    this.arcadeHud = new ArcadeHud(this, (m) => (job ? payFor(job, m, first, rematch) + Math.round((payFor(job, m, first, rematch) * (streak - 1)) / 10) * 10 : ARCADE_MEDAL_PAY[m]));
     this.diffIndex = Math.max(0, DIFFICULTIES.indexOf(def.trafficLevel));
     this.traffic.setDifficulty(DIFFICULTY[def.trafficLevel]);
     this.trafficOn = true;
@@ -357,7 +426,7 @@ export class RoadTestScene extends Phaser.Scene {
     for (const k of ['T', 'B', 'K', 'N', 'L', 'Y', 'F', 'P', 'R', 'SPACE', ...DIGIT_KEYS]) kb.removeAllListeners(`keydown-${k}`);
     this.placeNextGate();
     if (def.rival) this.setupRival(def.rival);
-    audio.playMusic('arcade');
+    audio.playMusic('arcade', [def.rival ? 'rival' : WORLDS[this.worldIndex].envs[0].id]);
   }
 
   /** Puts the rival on the grid. */
@@ -473,7 +542,7 @@ export class RoadTestScene extends Phaser.Scene {
     if (this.job) {
       // Career: pay out (or fine) and record progress; jobs have no arcade high-score table.
       const career = finishJob(profile, this.job, r);
-      this.scene.start(SceneKeys.Results, { result: r, envId: this.startEnvId ?? a.def.env, rank: null, newBest: false, jobId: this.job.id, career });
+      this.scene.start(SceneKeys.Results, { result: r, envId: this.startEnvId ?? a.def.env, rank: null, newBest: false, jobId: this.job.id, career, pickupCash: this.runCash });
       return;
     }
     const rank = recordScore(profile, a.def.id, r.score, this.vehicleId);
@@ -482,7 +551,7 @@ export class RoadTestScene extends Phaser.Scene {
       addMoney(profile, arcadePay);
       saveManager.requestSave();
     }
-    this.scene.start(SceneKeys.Results, { result: r, envId: this.startEnvId ?? a.def.env, rank: rank.rank, newBest: rank.newBest, arcadePay });
+    this.scene.start(SceneKeys.Results, { result: r, envId: this.startEnvId ?? a.def.env, rank: rank.rank, newBest: rank.newBest, arcadePay, pickupCash: this.runCash });
   }
 
   /** Time of day used for an environment: the player's override, or the environment's own default. */
@@ -635,13 +704,14 @@ export class RoadTestScene extends Phaser.Scene {
       case 'fuel': {
         const litres = m.vehicle.fuelCapacity * PICKUP_VALUE.fuelFrac;
         m.addFuel(litres);
-        this.showPopup(`GAS  +${Math.round(litres)} L`, '#ff9a4a');
+        this.showPopup(`GAS  +${litresToGallons(litres).toFixed(1)} GAL`, '#ff9a4a');
         this.driveAudio.sfx('checkpoint');
         break;
       }
       case 'money': {
         const cash = Math.round((PICKUP_VALUE.moneyMin + Math.random() * (PICKUP_VALUE.moneyMax - PICKUP_VALUE.moneyMin)) / 10) * 10;
         addMoney(getProfile(), cash);
+        this.runCash += cash;
         saveManager.requestSave();
         this.showPopup(`+$${cash}`, Colors.yellow);
         this.driveAudio.sfx('cash');
@@ -793,6 +863,7 @@ export class RoadTestScene extends Phaser.Scene {
 
     if (this.arcade && this.rival) this.stepRival(dt, s);
     if (this.arcade) this.stepArcade(dt, s);
+    else if (this.gigs) this.stepGigs(dt, s, nearMissesNow, trafficHitsNow + pev.hits.length);
 
     // Where are we in the world? Near a zone boundary two environments blend.
     const here = blendAt(this.world, seg.index);
@@ -831,7 +902,14 @@ export class RoadTestScene extends Phaser.Scene {
     this.road.rain = rainNow;
     this.road.time += dt;
     this.road.setFogScale(1 + 1.6 * this.weather.level.fog);
-    if (this.arcade) audio.playMusic(this.police.state === 'pursuit' ? 'pursuit' : 'arcade');
+    const chased = this.police.state === 'pursuit';
+    if (this.arcade) audio.playMusic(chased ? 'pursuit' : 'arcade', chased ? [] : [this.rival ? 'rival' : envHere.id]);
+    else {
+      // Free drive: the radio, or quiet.
+      const radio = getSettings().radio;
+      audio.playMusic(null, radio ? [RADIO] : []);
+      this.radioHud?.update(radio, audio.songTitle);
+    }
     this.driveAudio.update(dt, buildDriveFrame({
       speedKph: s.speedKph, position: s.position, playerX: s.playerX, rpm: s.rpm, throttle: s.throttle, brake: s.brake,
       skidding: s.skidding, surface: s.surface, shifting: s.shifting, damage: s.damage, fuel: s.engineBlown ? 0 : s.fuel, // a dead engine is silent

@@ -3,7 +3,10 @@ import Phaser from 'phaser';
 import { ArcadeSession } from '../arcade/ArcadeSession';
 import { Colors, FONT, VIRTUAL_WIDTH } from '../core/config';
 import { getRival } from '../career/Rivals';
-import { kphToMph } from '../systems/units';
+import { fmtMiles, kphToMph, metresToFeet } from '../systems/units';
+import type { Medal } from '../arcade/Challenges';
+
+const MEDAL_COLOR: Record<Medal, string> = { none: '#aaaabb', bronze: '#e09a60', silver: '#e0e8f4', gold: '#ffd23f' };
 
 const fmtTime = (s: number) => {
   const t = Math.max(0, s);
@@ -11,7 +14,7 @@ const fmtTime = (s: number) => {
   return `${m}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 };
 
-/** Arcade heads-up display: clock, score, the challenge's objective, speed meter, and the start countdown. */
+/** Arcade heads-up display: clock, the cash you are on course to earn, the challenge's objective, speed meter, and the start countdown. */
 export class ArcadeHud {
   private gfx: Phaser.GameObjects.Graphics;
   private time: Phaser.GameObjects.Text;
@@ -19,7 +22,8 @@ export class ArcadeHud {
   private goal: Phaser.GameObjects.Text;
   private big: Phaser.GameObjects.Text;
 
-  constructor(scene: Phaser.Scene) {
+  /** `pay`: the cash a medal is worth in this run. */
+  constructor(scene: Phaser.Scene, private pay: (m: Medal) => number) {
     this.gfx = scene.add.graphics().setDepth(31);
     const style = { fontFamily: FONT, resolution: 2, fontSize: '20px', fontStyle: 'bold', color: Colors.white, stroke: '#000000', strokeThickness: 3 };
     this.time = scene.add.text(392, 40, '', style).setDepth(32);
@@ -34,17 +38,20 @@ export class ArcadeHud {
     g.fillStyle(0x000000, 0.62).fillRect(384, 36, 276, 76);
     const low = s.timeLeft < 10 && s.phase === 'running';
     setTextCached(this.time, `TIME ${fmtTime(s.timeLeft)}`, low && Math.floor(s.elapsed * 3) % 2 === 0 ? '#ff5a4a' : Colors.white);
-    setTextCached(this.score, `SCORE ${Math.round(s.score).toLocaleString('en-US')}`);
+    const m = s.projectedMedal;
+    const k = s.def.kind;
+    const verb = s.phase === 'finished' ? 'EARNED' : s.def.rival ? 'WIN TO EARN' : k === 'time_trial' ? 'FINISH TO EARN' : k === 'police_escape' ? 'ESCAPE TO EARN' : k === 'survival' || k === 'high_speed' ? 'LAST TO 0:00 FOR' : 'EARNING';
+    setTextCached(this.score, m === 'none' ? 'KEEP GOING TO EARN A MEDAL' : `${verb} $${this.pay(m).toLocaleString('en-US')} ${m.toUpperCase()}`, MEDAL_COLOR[m]);
 
     const d = s.def;
     let goal = '';
     if (d.rival) {
       const gap = Math.round(s.distanceM - s.rivalM);
-      goal = `${gap >= 0 ? '1ST' : '2ND'}  ${gap >= 0 ? '+' : ''}${gap} M   FINISH ${(Math.max(0, d.targetM! - s.distanceM) / 1000).toFixed(2)} KM`;
-    } else if (d.kind === 'time_trial') goal = `FINISH ${(Math.max(0, d.targetM! - s.distanceM) / 1000).toFixed(2)} KM`;
-    else if (d.kind === 'checkpoint') goal = `GATES ${s.checkpoints}   NEXT ${Math.max(0, Math.round(((s.nextGateM ?? 0) - s.distanceM) / 5) * 5)} M`;
-    else if (d.kind === 'distance') goal = `DISTANCE ${(s.distanceM / 1000).toFixed(2)} KM`;
-    else if (d.kind === 'survival') goal = `SURVIVE  ${(s.distanceM / 1000).toFixed(1)} KM`;
+      goal = `${gap >= 0 ? '1ST' : '2ND'}  ${gap >= 0 ? '+' : '-'}${Math.round(metresToFeet(Math.abs(gap)))} FT   FINISH ${fmtMiles(d.targetM! - s.distanceM)}`;
+    } else if (d.kind === 'time_trial') goal = `FINISH ${fmtMiles(d.targetM! - s.distanceM)}`;
+    else if (d.kind === 'checkpoint') goal = `GATES ${s.checkpoints}   NEXT ${Math.max(0, Math.round(metresToFeet((s.nextGateM ?? 0) - s.distanceM) / 10) * 10)} FT`;
+    else if (d.kind === 'distance') goal = `DISTANCE ${fmtMiles(s.distanceM)}`;
+    else if (d.kind === 'survival') goal = `SURVIVE   DRIVEN ${fmtMiles(s.distanceM, 1)}`;
     else if (d.kind === 'high_speed') goal = `KEEP ABOVE ${Math.round(kphToMph(d.speed!.minKph))} MPH`;
     else goal = 'LOSE THE POLICE';
     setTextCached(this.goal, goal);

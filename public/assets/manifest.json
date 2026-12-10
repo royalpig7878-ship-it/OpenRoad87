@@ -1,4 +1,92 @@
 {
+ "audio/music/Chase Protocol1.mp3": {
+  "category": "audio",
+  "bytes": 2881871
+ },
+ "audio/music/Chase Protocol2.mp3": {
+  "category": "audio",
+  "bytes": 4673835
+ },
+ "audio/music/Coastal Highway1.mp3": {
+  "category": "audio",
+  "bytes": 4355518
+ },
+ "audio/music/Coastal Highway2.mp3": {
+  "category": "audio",
+  "bytes": 4151501
+ },
+ "audio/music/Country Side 1.mp3": {
+  "category": "audio",
+  "bytes": 2336070
+ },
+ "audio/music/Countryside 2.mp3": {
+  "category": "audio",
+  "bytes": 2823355
+ },
+ "audio/music/Desert Highway1.mp3": {
+  "category": "audio",
+  "bytes": 4126992
+ },
+ "audio/music/Desert Highway2.mp3": {
+  "category": "audio",
+  "bytes": 4442822
+ },
+ "audio/music/Forest Highway1.mp3": {
+  "category": "audio",
+  "bytes": 5006154
+ },
+ "audio/music/Forest Highway2.mp3": {
+  "category": "audio",
+  "bytes": 4848470
+ },
+ "audio/music/Menu1.mp3": {
+  "category": "audio",
+  "bytes": 3589665
+ },
+ "audio/music/Menu2.mp3": {
+  "category": "audio",
+  "bytes": 4017612
+ },
+ "audio/music/Midnight Expressway1.mp3": {
+  "category": "audio",
+  "bytes": 4599392
+ },
+ "audio/music/Midnight Expressway2.mp3": {
+  "category": "audio",
+  "bytes": 4710202
+ },
+ "audio/music/MountainPass1.mp3": {
+  "category": "audio",
+  "bytes": 4580460
+ },
+ "audio/music/MountainPass2.mp3": {
+  "category": "audio",
+  "bytes": 4269064
+ },
+ "audio/music/Neon City 2.mp3": {
+  "category": "audio",
+  "bytes": 4610941
+ },
+ "audio/music/Neon City1.mp3": {
+  "category": "audio",
+  "bytes": 4854685
+ },
+ "audio/music/Race Rival 2.mp3": {
+  "category": "audio",
+  "bytes": 3746356
+ },
+ "audio/music/Race Rival1.mp3": {
+  "category": "audio",
+  "bytes": 2981699
+ },
+ "audio/music/README.txt": {
+  "category": "audio",
+  "bytes": 1005
+ },
+ "audio/music/songs.json": {
+  "category": "audio",
+  "bytes": 1082
+ },
  "cockpits/anim_headlights.png": {
   "category": "cockpits",
   "bytes": 888,
@@ -547,7 +635,7 @@
  },
  "manifest.json": {
   "category": "manifest.json",
-  "bytes": 27535
+  "bytes": 29160
  },
  "menus/career.json": {
   "category": "menus",

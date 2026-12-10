@@ -9,6 +9,7 @@ import { CareerOutcome } from '../career/Career';
 import { bonusText } from '../career/Jobs';
 import { findJob } from '../career/Daily';
 import { getEnvironment } from '../road/environments/Environments';
+import { kmToMiles, kphToMph } from '../systems/units';
 
 export interface ResultsData {
   result: ArcadeResult;
@@ -20,6 +21,8 @@ export interface ResultsData {
   career?: CareerOutcome;
   /** Arcade (not career): cash paid for the medal. */
   arcadePay?: number;
+  /** Cash picked up off the road during the run. */
+  pickupCash?: number;
 }
 
 const HEADLINE: Record<Outcome, [string, string]> = {
@@ -62,49 +65,59 @@ export class ResultsScene extends Phaser.Scene {
     this.add.rectangle(480, 238, 520, 434, 0x0c0a1a, 0.9).setStrokeStyle(3, 0xffd23f);
 
     const style = (size: number, color: string = Colors.white, bold = true) => ({ fontFamily: FONT, resolution: 2, fontSize: `${size}px`, fontStyle: bold ? 'bold' : 'normal', color, stroke: '#000000', strokeThickness: size > 16 ? 4 : 2 });
+    const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
     this.add.text(480, 56, (job ? (job.challenge.rival ? job.name : `JOB: ${job.name}`) : def.name).toUpperCase(), style(16, Colors.cyan)).setOrigin(0.5);
     const [head, headColor] = job?.challenge.rival && r.success ? ['YOU WIN!', '#60ff90'] : HEADLINE[r.outcome];
     this.add.text(480, 92, head, style(40, headColor)).setOrigin(0.5);
-    this.add.text(480, 140, `SCORE  ${r.score.toLocaleString('en-US')}`, style(30, Colors.yellow)).setOrigin(0.5);
-    if (newBest) this.add.text(480, 174, 'NEW HIGH SCORE!', style(18, '#60ff90')).setOrigin(0.5);
-    else if (rank) this.add.text(480, 174, `HIGH SCORE RANK ${rank}`, style(16, Colors.white)).setOrigin(0.5);
 
-    // Breakdown.
-    const tight = !!career; // career results have more to say
-    let y = tight ? 180 : 204;
-    for (const line of r.lines) {
-      this.add.text(260, y, line.label, style(14, Colors.grey, false));
-      this.add.text(700, y, `${line.value < 0 ? '-' : ''}${Math.abs(line.value).toLocaleString('en-US')}`, style(14, line.value < 0 ? '#ff6050' : Colors.white)).setOrigin(1, 0);
-      y += tight ? 18 : 22;
-    }
-    this.add.text(260, y + 4, `TIME ${r.timeS.toFixed(1)} S   DISTANCE ${(r.distanceM / 1000).toFixed(2)} KM`, style(12, Colors.grey, false));
+    // Everything you earned this run, in one number.
+    const pickups = this.data0.pickupCash ?? 0;
+    const earned = (career ? career.cash + career.streakCash + career.bonusCash + career.medalCash + career.sweepCash : this.data0.arcadePay ?? 0) + pickups - (career?.fine ?? 0);
+    this.add.text(480, 140, earned < 0 ? `LOST ${usd(-earned)}` : `EARNED ${usd(earned)}`, style(30, earned > 0 ? '#60ff90' : earned < 0 ? '#ff6050' : Colors.grey)).setOrigin(0.5);
+    if (newBest) this.add.text(480, 174, 'YOUR BEST RUN YET!', style(16, '#60ff90')).setOrigin(0.5);
+    else if (rank) this.add.text(480, 174, `YOUR ${['', '', '2ND', '3RD', '4TH', '5TH'][rank]} BEST RUN`, style(14, Colors.white)).setOrigin(0.5);
 
+    // What you did (in plain numbers, not points).
+    const facts: [string, string][] = [['DISTANCE', `${kmToMiles(r.distanceM / 1000).toFixed(2)} MI`], ['TIME', `${r.timeS.toFixed(1)} S`], ['TOP SPEED', `${Math.round(kphToMph(r.topKph ?? 0))} MPH`], ['NEAR MISSES', `${r.nearMisses}`], ['CRASHES', `${r.crashes}`]];
+    if (r.checkpoints) facts.push(['CHECKPOINTS', `${r.checkpoints}`]);
+    if (r.escapes) facts.push(['POLICE ESCAPES', `${r.escapes}`]);
+    let y = 196;
+    facts.forEach(([label, value], i) => {
+      const x = i % 2 ? 500 : 260;
+      this.add.text(x, y, label, style(13, Colors.grey, false));
+      this.add.text(x + 200, y, value, style(13, Colors.white)).setOrigin(1, 0);
+      if (i % 2) y += 18;
+    });
+    if (facts.length % 2) y += 18;
+
+    // Where the money came from.
+    let cy = y + 10;
+    const line = (text: string, color: string = Colors.white) => {
+      this.add.text(480, cy, text, style(13, color)).setOrigin(0.5, 0);
+      cy += 19;
+    };
     if (career) {
-      let cy = y + 26;
-      const line = (text: string, color: string = Colors.white) => {
-        this.add.text(480, cy, text, style(13, color)).setOrigin(0.5, 0);
-        cy += 19;
-      };
       if (career.success) {
-        line(`PAID  $${career.cash.toLocaleString('en-US')}${career.firstClear ? '  (FIRST CLEAR BONUS)' : job?.challenge.rival ? '  (REMATCH)' : '  (REPLAY RATE)'}`, '#60ff90');
-        if (career.streakCash > 0) line(`WIN STREAK BONUS  +$${career.streakCash.toLocaleString('en-US')}`, '#ff9a4a');
-        if (career.bonusCash > 0 && job) line(`BONUS GOAL: ${bonusText(job.bonus)}  +$${career.bonusCash.toLocaleString('en-US')}`, '#ffd23f');
-        if (career.medalCash > 0) line(`BETTER MEDAL  +$${career.medalCash.toLocaleString('en-US')}`, '#ffd23f');
-        if (career.sweepCash > 0) line(`ALL DAILY JOBS DONE!  +$${career.sweepCash.toLocaleString('en-US')}`, '#60ff90');
-        line(`REPUTATION  +${career.rep}     WIN STREAK  ${career.streak}`, Colors.cyan);
+        line(`${(career.medal === 'none' ? '' : career.medal.toUpperCase() + ' ')}PAY  ${usd(career.cash)}${career.firstClear ? '  (FIRST TIME BONUS)' : job?.challenge.rival ? '  (REMATCH)' : '  (REPLAY RATE)'}`, '#60ff90');
+        if (career.streakCash > 0) line(`WIN STREAK x${career.streak - 1}  +${usd(career.streakCash)}`, '#ff9a4a');
+        if (career.bonusCash > 0 && job) line(`BONUS GOAL: ${bonusText(job.bonus)}  +${usd(career.bonusCash)}`, '#ffd23f');
+        if (career.medalCash > 0) line(`BETTER MEDAL THAN LAST TIME  +${usd(career.medalCash)}`, '#ffd23f');
+        if (career.sweepCash > 0) line(`ALL DAILY JOBS DONE!  +${usd(career.sweepCash)}`, '#60ff90');
       } else {
-        line(career.fine > 0 ? `FINED  $${career.fine.toLocaleString('en-US')}` : 'JOB FAILED - NO PAY', '#ff6050');
+        line(career.fine > 0 ? `FINED  -${usd(career.fine)}` : 'JOB FAILED - NO PAY', '#ff6050');
       }
+    } else if (this.data0.arcadePay !== undefined) {
+      line(this.data0.arcadePay > 0 ? `${r.medal.toUpperCase()} MEDAL  ${usd(this.data0.arcadePay)}` : 'NO MEDAL - NO PAY', this.data0.arcadePay > 0 ? '#60ff90' : Colors.grey);
+    }
+    if (pickups > 0) line(`CASH PICKED UP ON THE ROAD  +${usd(pickups)}`, '#ffd23f');
+    line(`YOUR CASH NOW  ${usd(getProfile().money)}`, Colors.yellow);
+    if (career) {
+      if (career.rep > 0) line(`REPUTATION +${career.rep}  (UNLOCKS NEW JOBS)`, Colors.cyan);
       if (career.quote && job) line(`${job.client}: "${career.quote}"`, Colors.white);
       if (career.champion) line('YOU ARE THE KING OF THE ROAD!', '#ffd23f');
       if (career.rankedUp) line(`RANK UP!  ${career.rankBefore} -> ${career.rankAfter}`, '#ffd23f');
       for (const id of career.unlockedEnvs) line(`NEW ROAD UNLOCKED: ${getEnvironment(id).name.toUpperCase()}`, '#ffd23f');
       if (career.unlockedJobs.length) line(`${career.unlockedJobs.length} NEW JOB${career.unlockedJobs.length > 1 ? 'S' : ''} AVAILABLE`, '#ffd23f');
-    }
-
-    if (!career && this.data0.arcadePay !== undefined) {
-      const pay = this.data0.arcadePay;
-      this.add.text(480, y + 34, pay > 0 ? `MEDAL PAY  $${pay.toLocaleString('en-US')}` : 'NO MEDAL - NO PAY', style(15, pay > 0 ? '#60ff90' : Colors.grey)).setOrigin(0.5, 0);
     }
 
     // Medal.

@@ -4,7 +4,8 @@ import { MuteButton } from '../UI/MuteButton';
 import { startDrive } from './startDrive';
 import { getProfile } from '../economy/currentProfile';
 import { saveManager } from '../save/SaveManager';
-import { rankFor } from '../career/Career';
+import { isEnvUnlocked, rankFor } from '../career/Career';
+import { ENVIRONMENTS } from '../road/environments/Environments';
 import { SceneKeys, TextureKeys, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, Colors, FONT, GAME_TITLE, GAME_VERSION } from '../core/config';
 
 interface MenuItem {
@@ -17,6 +18,7 @@ interface MenuItem {
 const ALL_ITEMS: MenuItem[] = [
   { label: 'ARCADE', milestone: '', scene: SceneKeys.ArcadeMenu },
   { label: 'CAREER', milestone: '', scene: SceneKeys.Career },
+  { label: 'FREE DRIVE', milestone: '', scene: 'free' },
   { label: 'GARAGE', milestone: '', scene: SceneKeys.Garage },
   { label: 'SETTINGS', milestone: '', scene: SceneKeys.Settings },
   { label: 'ROAD TEST (DEV)', milestone: '', scene: SceneKeys.RoadTest },
@@ -53,7 +55,7 @@ export class MainMenuScene extends Phaser.Scene {
     this.add.text(cx, 105, 'HIGHWAY DRIVING SIMULATOR', { fontFamily: FONT, resolution: 2, fontSize: '16px', color: Colors.cyan }).setOrigin(0.5);
 
     ITEMS.forEach((item, i) => {
-      const y = 185 + i * 56;
+      const y = 175 + i * (ITEMS.length > 5 ? 50 : 56);
       const btn = this.add.image(cx, y, TextureKeys.ButtonNormal).setInteractive({ useHandCursor: true });
       this.add.text(cx, y, item.label, { fontFamily: FONT, resolution: 2, fontSize: '24px', fontStyle: 'bold', color: Colors.white }).setOrigin(0.5);
       btn.on('pointerover', () => this.select(i));
@@ -110,6 +112,13 @@ export class MainMenuScene extends Phaser.Scene {
   private activate(): void {
     audio.sfx('uiSelect');
     const item = ITEMS[this.selected];
+    if (item.scene === 'free') {
+      // Any road you have opened up, picked at random (a new road every time anyway).
+      const rep = getProfile().reputation;
+      const roads = ENVIRONMENTS.filter((e) => isEnvUnlocked(rep, e.id));
+      void startDrive(this, getProfile().selectedVehicle, false, { envId: roads[Math.floor(Math.random() * roads.length)].id });
+      return;
+    }
     if (item.scene === SceneKeys.RoadTest) {
       void startDrive(this, getProfile().selectedVehicle, false);
       return;

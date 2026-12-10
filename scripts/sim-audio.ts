@@ -8,6 +8,8 @@ import { TRACKS, TRACK_IDS, STEPS_PER_BAR, StepClock, compileTrack, getTrack } f
 import { buildDriveFrame, loopDelta, SoundCar } from '../src/audio/driveFrame';
 import { VEHICLES } from '../src/vehicles/VehicleRoster';
 import { DEFAULT_SETTINGS, parseSettings } from '../src/save/Settings';
+import { START_FROM, START_TO, parseSongList, pickFile, randomStart } from '../src/audio/SongPlayer';
+import { readFileSync, existsSync } from 'fs';
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail = '') => {
@@ -148,6 +150,23 @@ console.log('--- audio settings ---');
   const bad = parseSettings(JSON.stringify({ masterVolume: 9, musicVolume: -3, sfxVolume: 'loud', muted: 'yes' }));
   check('bad values clamp or fall back to defaults', bad.masterVolume === 1 && bad.musicVolume === 0 && bad.sfxVolume === DEFAULT_SETTINGS.sfxVolume && bad.muted === false);
   check('clamp helper', clamp(5, 0, 1) === 1 && clamp(-5, 0, 1) === 0);
+}
+
+console.log('--- song files ---');
+{
+  const list = parseSongList({ a: 'x.mp3', b: ['y.mp3', 'z.mp3'], c: [], d: 5 });
+  check('song list: single file or list; empty/bad entries dropped', list.a?.length === 1 && list.b?.length === 2 && !list.c && !list.d);
+  let inRange = true;
+  for (let i = 0; i <= 10; i++) { const s = randomStart(200, () => i / 10); inRange &&= s >= 200 * START_FROM - 1e-9 && s <= 200 * START_TO + 1e-9; }
+  check('songs start somewhere in the middle part, never near the end', inRange && randomStart(10) === 0 && randomStart(NaN) === 0);
+  let repeats = 0;
+  let last = 'a.mp3';
+  for (let i = 0; i < 50; i++) { const f = pickFile(['a.mp3', 'b.mp3'], last, Math.random); if (f === last) repeats++; last = f; }
+  check('the next song is never the one just heard (when there are two)', repeats === 0 && pickFile(['solo.mp3'], 'solo.mp3') === 'solo.mp3');
+  const dir = 'public/assets/audio/music/';
+  const songs = parseSongList(JSON.parse(readFileSync(dir + 'songs.json', 'utf8')));
+  const missing = Object.values(songs).flat().filter((f) => !existsSync(dir + f));
+  check('every song listed in songs.json exists', missing.length === 0, missing.join(', '));
 }
 
 console.log(failures === 0 ? '\nALL AUDIO CHECKS PASSED' : `\n${failures} AUDIO CHECK(S) FAILED`);

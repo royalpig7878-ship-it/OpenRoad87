@@ -1,8 +1,13 @@
 import { ArcadeResult } from '../arcade/ArcadeSession';
 import { Medal } from '../arcade/Challenges';
 import { getPoliceLevel } from '../police/PoliceData';
-import { kphToMph } from '../systems/units';
+import { kphToMph, litresToGallons } from '../systems/units';
 import { VehicleSpec } from '../vehicles/VehicleSpec';
+import { performanceOf } from '../vehicles/Performance';
+import { STAT_MAX } from '../economy/VehicleTuning';
+
+/** A rating as a score out of 10 (matches the garage). */
+const outOf10 = (v: number, max: number): string => `${(Math.round((v / max) * 100) / 10).toFixed(1)} / 10`;
 import { getRival, RivalDef, RIVALS } from './Rivals';
 import { FIRST_CLEAR_BONUS, JOBS, bonusMet, JobDef, JobRequirements, MEDAL_PAY_MULT, REPLAY_PAY_FRACTION } from './Jobs';
 
@@ -53,10 +58,10 @@ export interface RequirementCheck {
 export function checkRequirements(spec: VehicleSpec, req: JobRequirements): RequirementCheck[] {
   const out: RequirementCheck[] = [];
   if (req.minTopSpeedKph !== undefined) out.push({ label: 'TOP SPEED', need: `${Math.round(kphToMph(req.minTopSpeedKph))} MPH`, have: `${Math.round(kphToMph(spec.topSpeedKph))} MPH`, ok: spec.topSpeedKph >= req.minTopSpeedKph });
-  if (req.minAcceleration !== undefined) out.push({ label: 'ACCELERATION', need: `${req.minAcceleration}`, have: spec.acceleration.toFixed(0), ok: Math.round(spec.acceleration * 10) / 10 >= req.minAcceleration });
-  if (req.minHandling !== undefined) out.push({ label: 'HANDLING', need: req.minHandling.toFixed(2), have: spec.handling.toFixed(2), ok: spec.handling >= req.minHandling - 1e-9 });
-  if (req.minFuelCapacity !== undefined) out.push({ label: 'FUEL TANK', need: `${req.minFuelCapacity} L`, have: `${Math.round(spec.fuelCapacity)} L`, ok: spec.fuelCapacity >= req.minFuelCapacity });
-  if (req.minToughness !== undefined) out.push({ label: 'TOUGHNESS', need: req.minToughness.toFixed(2), have: spec.damageResistance.toFixed(2), ok: spec.damageResistance >= req.minToughness - 1e-9 });
+  if (req.minAcceleration !== undefined) out.push({ label: '0-60 MPH', need: `${performanceOf({ ...spec, acceleration: req.minAcceleration }).zeroToSixty.toFixed(1)} SEC`, have: `${performanceOf(spec).zeroToSixty.toFixed(1)} SEC`, ok: Math.round(spec.acceleration * 10) / 10 >= req.minAcceleration });
+  if (req.minHandling !== undefined) out.push({ label: 'GRIP', need: outOf10(req.minHandling, STAT_MAX.handling), have: outOf10(spec.handling, STAT_MAX.handling), ok: spec.handling >= req.minHandling - 1e-9 });
+  if (req.minFuelCapacity !== undefined) out.push({ label: 'FUEL TANK', need: `${Math.ceil(litresToGallons(req.minFuelCapacity))} GAL`, have: `${Math.floor(litresToGallons(spec.fuelCapacity))} GAL`, ok: spec.fuelCapacity >= req.minFuelCapacity });
+  if (req.minToughness !== undefined) out.push({ label: 'TOUGHNESS', need: outOf10(req.minToughness, STAT_MAX.damageResistance), have: outOf10(spec.damageResistance, STAT_MAX.damageResistance), ok: spec.damageResistance >= req.minToughness - 1e-9 });
   return out;
 }
 

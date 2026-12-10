@@ -15,12 +15,12 @@ interface KindSpec {
 }
 
 export const WEATHER_KINDS: Record<WeatherKind, KindSpec> = {
-  clear: { rain: 0, fog: 0, gloom: 0, lasts: [30, 65] },
-  cloudy: { rain: 0, fog: 0.05, gloom: 0.55, lasts: [15, 30] },
-  drizzle: { rain: 0.3, fog: 0.1, gloom: 0.65, lasts: [22, 40] },
-  rain: { rain: 0.65, fog: 0.2, gloom: 0.85, lasts: [25, 45] },
-  storm: { rain: 1, fog: 0.35, gloom: 1, lasts: [20, 35] },
-  fog: { rain: 0, fog: 0.5, gloom: 0.45, lasts: [20, 35] },
+  clear: { rain: 0, fog: 0, gloom: 0, lasts: [80, 160] },
+  cloudy: { rain: 0, fog: 0.05, gloom: 0.55, lasts: [30, 60] },
+  drizzle: { rain: 0.3, fog: 0.1, gloom: 0.65, lasts: [35, 60] },
+  rain: { rain: 0.65, fog: 0.2, gloom: 0.85, lasts: [40, 70] },
+  storm: { rain: 1, fog: 0.35, gloom: 1, lasts: [35, 60] },
+  fog: { rain: 0, fog: 0.5, gloom: 0.45, lasts: [35, 60] },
 };
 
 export type Climate = Record<WeatherKind, number>;
@@ -39,6 +39,13 @@ export const CLIMATES: Record<string, Climate> = {
 /** Change per second while ramping (a full swing takes 8 to 10 s). */
 const RAMP = { rain: 0.12, fog: 0.08, gloom: 0.1 };
 
+/** Chance a drive stays clear the whole way: this, plus this share of how sunny the place is (60-70% in all). */
+const CALM_BASE = 0.42;
+const CALM_PER_SUN = 0.45;
+
+/** Rain, storms and fog: at most one of these per drive. */
+const isSpell = (k: WeatherKind): boolean => k !== 'clear' && k !== 'cloudy';
+
 const toward = (v: number, target: number, step: number): number => v + Math.max(-step, Math.min(step, target - v));
 
 export class DynamicWeather {
@@ -47,14 +54,21 @@ export class DynamicWeather {
   fog: number;
   gloom: number;
   private left: number;
+  /** Rain (or fog) has had its turn this drive: from now on it stays dry and clear-ish. */
+  private hadSpell = false;
 
   constructor(envId: string, private rand: () => number = Math.random, fixed?: WeatherKind) {
-    this.kind = fixed ?? this.pick(envId);
+    // Most drives have no weather at all: a sunny place more often than a rainy one.
+    const climate = CLIMATES[envId] ?? TEMPERATE;
+    const sunny = climate.clear / Object.values(climate).reduce((a, b) => a + b, 0);
+    const calm = !fixed && this.rand() < CALM_BASE + CALM_PER_SUN * sunny;
+    this.kind = fixed ?? (calm ? 'clear' : this.pick(envId));
+    this.hadSpell = isSpell(this.kind);
     const k = WEATHER_KINDS[this.kind];
     this.rain = k.rain;
     this.fog = k.fog;
     this.gloom = k.gloom;
-    this.left = fixed ? Infinity : this.duration() * (0.4 + 0.6 * this.rand()); // joined part way through
+    this.left = fixed || calm ? Infinity : this.duration() * (0.4 + 0.6 * this.rand()); // joined part way through
   }
 
   private duration(): number {
@@ -64,7 +78,7 @@ export class DynamicWeather {
 
   private pick(envId: string, not?: WeatherKind): WeatherKind {
     const climate = CLIMATES[envId] ?? TEMPERATE;
-    const kinds = (Object.keys(climate) as WeatherKind[]).filter((k) => k !== not);
+    const kinds = (Object.keys(climate) as WeatherKind[]).filter((k) => k !== not && !(this.hadSpell && isSpell(k)));
     let r = this.rand() * kinds.reduce((n, k) => n + climate[k], 0);
     for (const k of kinds) if ((r -= climate[k]) < 0) return k;
     return 'clear';
@@ -78,7 +92,10 @@ export class DynamicWeather {
 
   update(dt: number, envId: string): void {
     this.left -= dt;
-    if (this.left <= 0) this.set(this.pick(envId, this.kind));
+    if (this.left <= 0) {
+      this.set(this.pick(envId, this.kind));
+      if (isSpell(this.kind)) this.hadSpell = true;
+    }
     const k = WEATHER_KINDS[this.kind];
     // Clouds first: it only rains as hard as the sky is dark. They stay until the rain has stopped.
     const canRain = Math.max(0, (this.gloom - 0.3) / 0.6);
