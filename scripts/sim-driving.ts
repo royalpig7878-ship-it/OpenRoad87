@@ -316,5 +316,27 @@ console.log('--- wet road ---');
   }
 }
 
+console.log('--- off the road: you can always get back ---');
+{
+  // Stopped deep in the grass, gas down and wheel turned toward the road: every car, healthy or badly damaged.
+  let worst = 0, stuck: string[] = [];
+  for (const v of VEHICLES) {
+    for (const damage of [0, 60, 90]) {
+      const m = new DrivingModel(v, edges, 1e9);
+      m.state.playerX = 2.95; m.state.speedKph = 0; m.state.damage = damage;
+      let t = 0;
+      for (; t < 20; t += DT) if (m.update(DT, inp({ throttle: 1, steer: -1 }), straight).surface === 'road') break;
+      if (t >= 20) stuck.push(`${v.id} ${damage}%`);
+      else worst = Math.max(worst, t);
+    }
+  }
+  check('off the road: any car, even badly damaged, drives back onto the road', stuck.length === 0, stuck.length ? 'stuck: ' + stuck.join(', ') : `slowest ${worst.toFixed(1)} s`);
+  // Grass still slows you down hard at speed.
+  const g = new DrivingModel(VEHICLES[0], edges, 1e9);
+  g.state.playerX = 2.5; g.state.speedKph = 160;
+  for (let t = 0; t < 3; t += DT) g.update(DT, inp({ throttle: 1 }), straight);
+  check('off the road: grass still slows a fast car down a lot', g.state.speedKph < 110, `${g.state.speedKph.toFixed(0)} km/h after 3 s`);
+}
+
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -109,6 +109,9 @@ const FLOORED_HEAT = 0.022;
 export const FLOORED = 0.92;
 /** Power left in limp mode while overheated. */
 export const LIMP_POWER = 0.45;
+/** Off the road, the gas always gets the car moving up to this speed (km/h), at least this quickly (km/h per second). */
+export const CRAWL_KPH = 25;
+export const CRAWL_ACCEL = 6;
 /** Seconds of redlining an already-overheated engine before it blows. */
 export const BLOW_AFTER = 4;
 /** Damage added when the engine blows. */
@@ -285,9 +288,14 @@ export class DrivingModel {
     const braking = spec.braking * s.brake * (0.8 + 0.2 * grip) * fade * (1 - WET_BRAKES * wet);
     let resistance = 0;
     if (s.surface === 'shoulder') resistance = 5 + s.speedKph * 0.03;
-    else if (s.surface === 'grass') resistance = 18 + s.speedKph * 0.22;
+    // Grass drags hard at speed but little at a crawl, so even a damaged or overheating car can drive back to the
+    // road (a fixed 18 used to be more than a hurt engine could push against: the car was stuck for good).
+    else if (s.surface === 'grass') resistance = 3 + s.speedKph * 0.3;
 
-    s.speedKph = Math.max(0, s.speedKph + (drive - drag - engineBrake - braking - resistance) * dt);
+    let accel = drive - drag - engineBrake - braking - resistance;
+    // Never stuck: with the engine running, fuel in the tank and the gas down, the car always creeps forward.
+    if (s.surface !== 'road' && s.throttle > 0.3 && !s.engineBlown && !outOfFuel && s.brake < 0.1 && s.speedKph < CRAWL_KPH) accel = Math.max(accel, CRAWL_ACCEL * s.throttle);
+    s.speedKph = Math.max(0, s.speedKph + accel * dt);
     // Soft cap on grass: you can't hold speed in the dirt.
     if (s.surface === 'grass') s.speedKph = Math.min(s.speedKph, Math.max(topEff * 0.45, 0));
 

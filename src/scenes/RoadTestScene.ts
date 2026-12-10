@@ -38,7 +38,7 @@ import { InputManager } from '../controls/InputManager';
 import { DrivingModel, DrivingState, ENGINE_HOT, REFERENCE_SPEED_KPH } from '../systems/DrivingModel';
 import { VEHICLES, getVehicle } from '../vehicles/VehicleRoster';
 import { getProfile } from '../economy/currentProfile';
-import { addMoney, effectiveSpec, fuelLevel, owns, setDamage, setFuel } from '../economy/Profile';
+import { FUEL_PRICE_PER_LITRE, addMoney, effectiveSpec, fuelLevel, owns, setDamage, setFuel } from '../economy/Profile';
 import { PICKUP_VALUE, PickupKind, PickupManager } from '../pickups/PickupManager';
 import { PickupRenderer } from '../pickups/PickupRenderer';
 import { CockpitView } from '../UI/CockpitView';
@@ -168,6 +168,8 @@ export class RoadTestScene extends Phaser.Scene {
   private steamGfx!: Phaser.GameObjects.Graphics;
   private puffs: { x: number; y: number; r: number; vx: number; vy: number; life: number; max: number; dark: boolean }[] = [];
   private puffClock = 0;
+  /** Seconds stopped with an empty tank (free drive tows the car and adds a little gas). */
+  private dryStill = 0;
   /** Seconds stopped with a blown engine (free drive tows the car after a moment). */
   private blownStill = 0;
   private zoneBanner!: Phaser.GameObjects.Text;
@@ -251,6 +253,7 @@ export class RoadTestScene extends Phaser.Scene {
     this.steamGfx = this.add.graphics().setDepth(17.6);
     this.puffs = [];
     this.blownStill = 0;
+    this.dryStill = 0;
     this.weather = new WeatherRenderer(this, this.cfg.horizonY);
     this.sky = new DynamicWeather(WORLDS[this.worldIndex].envs[0].id, Math.random, this.challengeDef?.weather);
     this.windshield = new Windshield(this);
@@ -797,6 +800,25 @@ export class RoadTestScene extends Phaser.Scene {
         this.showPopup('TOWED - ENGINE REBUILT', Colors.cyan);
       }
     }
+    // Out of gas in free drive: once stopped, a tow truck brings a few gallons (paid at the pump price, if you have it).
+    if (!s.engineBlown && !this.arcade && s.fuel <= 0) {
+      this.dryStill = s.speedKph < 3 ? this.dryStill + dt : 0;
+      if (this.dryStill > 2) {
+        const m = this.model;
+        const litres = m.vehicle.fuelCapacity * 0.2;
+        const profile = getProfile();
+        const cost = Math.min(profile.money, Math.ceil(litres * FUEL_PRICE_PER_LITRE));
+        addMoney(profile, -cost);
+        this.runCash -= cost;
+        saveManager.requestSave();
+        m.addFuel(litres);
+        m.state.playerX = 0;
+        m.state.heading = 0;
+        m.state.lateralVel = 0;
+        this.dryStill = 0;
+        this.showPopup(`OUT OF GAS - TOWED  +${litresToGallons(litres).toFixed(1)} GAL  -$${cost}`, Colors.cyan);
+      }
+    } else this.dryStill = 0;
   }
 
   /** Applies a pickup: repair kit, gas can, cash or nitro. */
