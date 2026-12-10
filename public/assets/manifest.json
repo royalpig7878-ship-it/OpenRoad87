@@ -927,7 +927,7 @@
  },
  "scenery/coastal_beach_rocks.png": {
   "category": "scenery",
-  "bytes": 377,
+  "bytes": 546,
   "w": 80,
   "h": 36
  },
@@ -957,7 +957,7 @@
  },
  "scenery/coastal_lighthouse.png": {
   "category": "scenery",
-  "bytes": 901,
+  "bytes": 1116,
   "w": 96,
   "h": 192
  },
@@ -1083,13 +1083,13 @@
  },
  "scenery/desert_rock.png": {
   "category": "scenery",
-  "bytes": 1547,
+  "bytes": 1786,
   "w": 176,
   "h": 112
  },
  "scenery/desert_rock_small.png": {
   "category": "scenery",
-  "bytes": 384,
+  "bytes": 517,
   "w": 72,
   "h": 40
  },
@@ -1101,7 +1101,7 @@
  },
  "scenery/forest_bush.png": {
   "category": "scenery",
-  "bytes": 444,
+  "bytes": 515,
   "w": 64,
   "h": 40
  },
@@ -1125,7 +1125,7 @@
  },
  "scenery/forest_stump.png": {
   "category": "scenery",
-  "bytes": 283,
+  "bytes": 394,
   "w": 40,
   "h": 36
  },
@@ -1171,7 +1171,7 @@
  },
  "scenery/scenery_log.png": {
   "category": "scenery",
-  "bytes": 450,
+  "bytes": 661,
   "w": 104,
   "h": 34
  },
@@ -1207,13 +1207,13 @@
  },
  "scenery/scenery_rock_large.png": {
   "category": "scenery",
-  "bytes": 1437,
+  "bytes": 1753,
   "w": 176,
   "h": 120
  },
  "scenery/scenery_rock_small.png": {
   "category": "scenery",
-  "bytes": 284,
+  "bytes": 446,
   "w": 48,
   "h": 32
  },

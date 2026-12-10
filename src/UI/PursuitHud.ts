@@ -27,9 +27,10 @@ export class PursuitHud {
     this.title = scene.add.text(86, 52, '', { ...style, fontSize: '20px' }).setDepth(32);
     this.sub = scene.add.text(86, 76, '', { ...style, fontSize: '15px' }).setDepth(32);
     this.limit = scene.add.text(46, 48, '', { fontFamily: FONT, resolution: 2, fontSize: '14px', fontStyle: 'bold', color: '#000000' }).setDepth(32).setOrigin(0.5);
+    // The result card sits top-left where the chase panel was, out of the way of the road.
     this.card = scene.add
-      .text(VIRTUAL_WIDTH / 2, 210, '', { ...style, fontSize: '22px', align: 'center', backgroundColor: '#000000cc', padding: { x: 18, y: 12 } })
-      .setOrigin(0.5)
+      .text(24, 40, '', { ...style, fontSize: '17px', align: 'left', backgroundColor: '#000000b0', padding: { x: 12, y: 8 } })
+      .setOrigin(0, 0)
       .setDepth(33)
       .setVisible(false);
   }
@@ -85,8 +86,8 @@ export class PursuitHud {
         const r = police.lastResult;
         const busted = r.outcome === 'busted';
         cardText = (busted
-          ? [`BUSTED`, `${police.level.name}`, `FINE  $${r.fine}`, `REP ${r.reputation}   SCORE ${r.score}`]
-          : [`ESCAPED!`, `${police.level.name}`, `REWARD  $${r.cash}`, `REP +${r.reputation}   SCORE ${r.score}`]
+          ? [`BUSTED  -$${r.fine}`, `REP ${r.reputation}`]
+          : [`ESCAPED!  +$${r.cash}`, `REP +${r.reputation}`]
         ).join('\n');
         cardColor = busted ? '#ff6050' : '#60ff90';
         glow = busted ? 0.12 : 0;

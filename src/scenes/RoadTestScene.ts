@@ -271,8 +271,8 @@ export class RoadTestScene extends Phaser.Scene {
     audio.playMusic(null);
     audio.duckMusic(0.5);
 
-    this.popup = this.add.text(480, 80, '', { fontFamily: FONT, resolution: 2, fontSize: '28px', fontStyle: 'bold', color: Colors.yellow, stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setDepth(30).setVisible(false);
-    this.zoneBanner = this.add.text(480, 130, '', { fontFamily: FONT, resolution: 2, fontSize: '22px', fontStyle: 'bold', color: Colors.white, stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setDepth(30).setVisible(false);
+    this.popup = this.add.text(480, 104, '', { fontFamily: FONT, resolution: 2, fontSize: '28px', fontStyle: 'bold', color: Colors.yellow, stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setDepth(30).setVisible(false);
+    this.zoneBanner = this.add.text(480, 140, '', { fontFamily: FONT, resolution: 2, fontSize: '22px', fontStyle: 'bold', color: Colors.white, stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setDepth(30).setVisible(false);
     this.popupTime = 0;
     this.cockpit = new CockpitView(this, getVehicle(this.vehicleId));
     this.hudGfx = this.add.graphics().setDepth(39);
@@ -834,7 +834,7 @@ export class RoadTestScene extends Phaser.Scene {
   }
 
   private showPopup(text: string, color: string): void {
-    this.popup.setText(text).setColor(color).setFontSize(28).setY(this.arcade ? 196 : 80).setVisible(true);
+    this.popup.setText(text).setColor(color).setFontSize(28).setY(this.arcade ? 196 : 104).setVisible(true);
     this.popupTime = 1.2;
   }
 
@@ -956,7 +956,9 @@ export class RoadTestScene extends Phaser.Scene {
     if (pev.result && !this.arcade) {
       const profile = getProfile();
       const r = pev.result;
-      addMoney(profile, r.cash - Math.min(profile.money, r.fine));
+      const change = r.cash - Math.min(profile.money, r.fine);
+      addMoney(profile, change);
+      this.runCash += change; // counts toward the drive's EARNED total (a fine takes it down)
       profile.reputation = Math.max(0, profile.reputation + r.reputation);
       saveManager.requestSave();
     }
@@ -1002,14 +1004,14 @@ export class RoadTestScene extends Phaser.Scene {
     const wTarget = lerpWeather(weatherForTime(timeHere), weatherForTime(this.timeFor(envNext)), here.t);
     wTarget.rain = Math.max(wTarget.rain, this.sky.rain);
     wTarget.fog = Math.max(wTarget.fog, this.sky.fog);
-    this.weather.update(dt, wTarget, timeHere === 'night' ? 0.55 : 1);
+    this.weather.update(dt, wTarget, timeHere === 'night' ? 0.55 : 1, (seg.palette ?? envHere.palette).fog);
     if (this.windshield.update(dt, this.weather.level.rain, s.speedKph, timeHere === 'night')) this.driveAudio.sfx('wiper');
     const rainNow = this.weather.level.rain;
     this.roadWet += Math.max(-0.04 * dt, Math.min(0.15 * dt, rainNow - this.roadWet));
     this.road.wet = Math.min(1, this.roadWet * 1.5);
     this.road.rain = rainNow;
     this.road.time += dt;
-    this.road.setFogScale(1 + 1.6 * this.weather.level.fog);
+    this.road.setFogScale(1 + 2.6 * this.weather.level.fog); // thick fog: things loom out of it as you drive
     const chased = this.police.state === 'pursuit';
     if (this.arcade) audio.playMusic(chased ? 'pursuit' : 'arcade', chased ? [] : [this.rival ? 'rival' : envHere.id]);
     else {
