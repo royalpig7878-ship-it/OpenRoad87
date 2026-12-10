@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { audio } from '../audio/AudioManager';
-import { SceneKeys, Colors, FONT } from '../core/config';
+import { SceneKeys, Colors, FONT, MIN_TEXT } from '../core/config';
 import { BINDING_ACTIONS, BindingAction, DEFAULT_BINDINGS, RESERVED_KEYS, bindKey, cloneBindings, keyLabel } from '../controls/Bindings';
 import { getBindings, setBindings } from '../save/ControlPrefs';
 import { saveManager } from '../save/SaveManager';
@@ -274,6 +274,7 @@ export class SettingsScene extends Phaser.Scene {
   // ------------------------------------------------------------------ drawing
 
   private text(x: number, y: number, s: string, size = 16, color: string = Colors.white, bold = true): Phaser.GameObjects.Text {
+    size = Math.max(size, MIN_TEXT); // readable on a phone (the whole game is scaled down to fit)
     const t = this.add.text(x, y, s, { fontFamily: FONT, resolution: 2, fontSize: `${size}px`, fontStyle: bold ? 'bold' : 'normal', color, stroke: '#000000', strokeThickness: size > 20 ? 3 : 2 });
     this.view.add(t);
     return t;

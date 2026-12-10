@@ -52,7 +52,7 @@ export class MainMenuScene extends Phaser.Scene {
 
     this.add.text(cx + 3, 63, GAME_TITLE, { fontFamily: FONT, resolution: 2, fontSize: '56px', fontStyle: 'bold', color: '#000000' }).setOrigin(0.5);
     this.add.text(cx, 60, GAME_TITLE, { fontFamily: FONT, resolution: 2, fontSize: '56px', fontStyle: 'bold', color: Colors.yellow }).setOrigin(0.5);
-    this.add.text(cx, 105, 'HIGHWAY DRIVING SIMULATOR', { fontFamily: FONT, resolution: 2, fontSize: '16px', color: Colors.cyan }).setOrigin(0.5);
+    this.add.text(cx, 105, 'HIGHWAY DRIVING SIMULATOR', { fontFamily: FONT, resolution: 2, fontSize: '18px', fontStyle: 'bold', color: Colors.cyan, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
 
     ITEMS.forEach((item, i) => {
       const y = 175 + i * (ITEMS.length > 5 ? 50 : 56);
@@ -68,14 +68,14 @@ export class MainMenuScene extends Phaser.Scene {
 
     const prof = getProfile();
     const summary = '$' + prof.money.toLocaleString('en-US') + '   REP ' + prof.reputation + '   ' + rankFor(prof.reputation).name.toUpperCase();
-    this.add.text(12, 12, summary, { fontFamily: FONT, resolution: 2, fontSize: '14px', fontStyle: 'bold', color: Colors.cyan, stroke: '#000000', strokeThickness: 3 });
+    this.add.text(12, 12, summary, { fontFamily: FONT, resolution: 2, fontSize: '16px', fontStyle: 'bold', color: Colors.cyan, stroke: '#000000', strokeThickness: 3 });
     const notice = saveManager.lastReport.notice;
     if (notice) {
-      const n = this.add.text(cx, VIRTUAL_HEIGHT - 40, notice, { fontFamily: FONT, resolution: 2, fontSize: '13px', fontStyle: 'bold', color: '#ff9a4a', backgroundColor: '#000000cc', padding: { x: 8, y: 4 }, align: 'center' }).setOrigin(0.5, 1);
+      const n = this.add.text(cx, VIRTUAL_HEIGHT - 40, notice, { fontFamily: FONT, resolution: 2, fontSize: '15px', fontStyle: 'bold', color: '#ff9a4a', backgroundColor: '#000000cc', padding: { x: 8, y: 4 }, align: 'center' }).setOrigin(0.5, 1);
       this.time.delayedCall(9000, () => n.destroy());
     }
     this.add.text(12, VIRTUAL_HEIGHT - 12, `v${GAME_VERSION}`, { fontFamily: FONT, resolution: 2, fontSize: '14px', color: '#c8c4d8', stroke: '#000000', strokeThickness: 3 }).setOrigin(0, 1);
-    this.add.text(cx, VIRTUAL_HEIGHT - 14, 'W/S OR ARROWS + ENTER   |   TAP TO SELECT', { fontFamily: FONT, resolution: 2, fontSize: '14px', color: '#c8c4d8', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5, 1);
+    this.add.text(cx, VIRTUAL_HEIGHT - 14, 'W/S OR ARROWS + ENTER   |   TAP TO SELECT', { fontFamily: FONT, resolution: 2, fontSize: '15px', color: '#c8c4d8', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5, 1);
 
     const kb = this.input.keyboard;
     kb?.on('keydown-UP', () => this.select(this.selected - 1));

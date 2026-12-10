@@ -37,4 +37,10 @@ export const Colors = {
   dark: '#14102a',
 } as const;
 
-export const FONT = '"Courier New", Courier, monospace';
+/**
+ * A sturdy fixed-width font that every system has a version of (Courier New was too thin to read once a phone
+ * scales the 960x540 game down).
+ */
+export const FONT = 'Consolas, Menlo, "DejaVu Sans Mono", "Roboto Mono", "Lucida Console", monospace';
+/** Smallest menu text size (game pixels): a phone shows the game at about two-thirds size. */
+export const MIN_TEXT = 14;

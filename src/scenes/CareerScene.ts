@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { audio } from '../audio/AudioManager';
-import { SceneKeys, TextureKeys, Colors, FONT } from '../core/config';
+import { SceneKeys, TextureKeys, Colors, FONT, MIN_TEXT } from '../core/config';
 import { CHAPTERS, Chapter, JOBS, JobDef, bonusText } from '../career/Jobs';
 import { DAILY_SWEEP, findJob, hoursLeft, todaysJobs } from '../career/Daily';
 import { RIVALS } from '../career/Rivals';
@@ -115,6 +115,7 @@ export class CareerScene extends Phaser.Scene {
   }
 
   private text(x: number, y: number, s: string, size = 14, color: string = Colors.white, bold = true, wrap = 0): Phaser.GameObjects.Text {
+    size = Math.max(size, MIN_TEXT); // readable on a phone (the whole game is scaled down to fit)
     const t = this.add.text(x, y, s, { fontFamily: FONT, resolution: 2, fontSize: `${size}px`, fontStyle: bold ? 'bold' : 'normal', color, stroke: '#000000', strokeThickness: size > 16 ? 3 : 2, wordWrap: wrap ? { width: wrap } : undefined });
     this.view.add(t);
     return t;
@@ -134,7 +135,7 @@ export class CareerScene extends Phaser.Scene {
       audio.sfx('uiSelect');
       onClick();
     });
-    const t = this.add.text(cx, cy, label, { fontFamily: FONT, resolution: 2, fontSize: `${Math.round(18 * scale)}px`, fontStyle: 'bold', color: enabled ? Colors.white : Colors.grey, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
+    const t = this.add.text(cx, cy, label, { fontFamily: FONT, resolution: 2, fontSize: `${Math.max(16, Math.round(18 * scale))}px`, fontStyle: 'bold', color: enabled ? Colors.white : Colors.grey, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
     this.view.add([img, t]);
   }
 
@@ -158,7 +159,7 @@ export class CareerScene extends Phaser.Scene {
       // How far to the next rank.
       this.rect(190, 49, 130, 10, 0x1c1a34, 1, 0x4a4880);
       this.rect(191, 50, 128 * Math.max(0, Math.min(1, (p.reputation - from) / (rank.next.rep - from))), 8, 0x4de1ff);
-      this.text(190, 34, `${rank.next.rep - p.reputation} MORE REP TO ${rank.next.name}`, 10, '#c8c4d8', false);
+      this.text(190, 34, `${rank.next.rep - p.reputation} REP TO ${rank.next.name}`, 14, '#c8c4d8', false);
     }
     const recs = JOBS.map((j) => p.completedJobs[j.id]).filter(Boolean);
     this.text(346, 14, `JOBS ${recs.length}/${JOBS.length}   GOLD ${recs.filter((r) => r.medal === 'gold').length}   STARS ${recs.filter((r) => r.bonus).length}   RIVALS ${rivalsBeaten(p.completedJobs)}/${RIVALS.length}`, 13, Colors.white);
@@ -238,7 +239,7 @@ export class CareerScene extends Phaser.Scene {
     this.text(X + 16, 262, 'YOUR CAR MUST HAVE', 12, Colors.grey);
     const checks = checkRequirements(spec, job.requirements);
     if (checks.length === 0) this.text(X + 16, 280, 'NOTHING SPECIAL - ANY CAR WILL DO', 12, '#60ff90', false);
-    checks.forEach((ch, i) => this.text(X + 16, 280 + i * 31, `${ch.ok ? 'OK' : 'NO'}  ${ch.label}\n    NEED ${ch.need}   HAVE ${ch.have}`, 12, ch.ok ? '#60ff90' : '#ff6050'));
+    checks.forEach((ch, i) => this.text(X + 16, 280 + i * 36, `${ch.ok ? 'OK' : 'NO'}  ${ch.label}\n    NEED ${ch.need}   HAVE ${ch.have}`, 12, ch.ok ? '#60ff90' : '#ff6050'));
 
     // Pay: what you would earn now.
     const first = !rec;
@@ -258,6 +259,7 @@ export class CareerScene extends Phaser.Scene {
     this.button(X + 110, 456, c.rival ? 'RACE!' : 'START JOB', () => void this.start(), st.state === 'available', 0.75);
     this.button(X + 300, 456, 'GARAGE', () => this.scene.start(SceneKeys.Garage), true, 0.75);
     this.button(X + 490, 456, 'BACK', () => this.back(), true, 0.75);
+    this.rect(0, 512, 960, 28, 0x000000, 0.6);
     this.text(16, 516, 'LEFT/RIGHT chapter   UP/DOWN job   ENTER start   G garage   ESC back', 12, '#c8c4d8', false);
   }
 

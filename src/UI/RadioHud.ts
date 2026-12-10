@@ -12,11 +12,11 @@ export class RadioHud {
   private next: Phaser.GameObjects.Text;
 
   constructor(scene: Phaser.Scene, onToggle: () => void, onNext: () => void) {
-    this.box = scene.add.rectangle(6, 4, 262, 24, 0x000000, 0.62).setOrigin(0, 0).setStrokeStyle(1, 0x4a4880).setDepth(31);
+    this.box = scene.add.rectangle(6, 4, 292, 26, 0x000000, 0.62).setOrigin(0, 0).setStrokeStyle(1, 0x4a4880).setDepth(31);
     this.box.setInteractive({ useHandCursor: true }).on('pointerdown', onToggle);
-    this.label = scene.add.text(12, 9, '', { fontFamily: FONT, resolution: 2, fontSize: '12px', fontStyle: 'bold', color: Colors.cyan }).setDepth(32);
+    this.label = scene.add.text(12, 8, '', { fontFamily: FONT, resolution: 2, fontSize: '14px', fontStyle: 'bold', color: Colors.cyan }).setDepth(32);
     this.next = scene.add
-      .text(274, 4, 'NEXT >>', { fontFamily: FONT, resolution: 2, fontSize: '12px', fontStyle: 'bold', color: Colors.yellow, backgroundColor: '#2a2550', padding: { x: 8, y: 5 } })
+      .text(304, 4, 'NEXT >>', { fontFamily: FONT, resolution: 2, fontSize: '14px', fontStyle: 'bold', color: Colors.yellow, backgroundColor: '#2a2550', padding: { x: 8, y: 5 } })
       .setDepth(32)
       .setInteractive({ useHandCursor: true });
     this.next.on('pointerdown', onNext);

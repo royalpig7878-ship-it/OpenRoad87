@@ -28,7 +28,7 @@ export class ArcadeHud {
     const style = { fontFamily: FONT, resolution: 2, fontSize: '20px', fontStyle: 'bold', color: Colors.white, stroke: '#000000', strokeThickness: 3 };
     this.time = scene.add.text(392, 40, '', style).setDepth(32);
     this.score = scene.add.text(392, 64, '', { ...style, fontSize: '15px', color: Colors.yellow }).setDepth(32);
-    this.goal = scene.add.text(392, 84, '', { ...style, fontSize: '13px', fontStyle: 'normal', color: Colors.cyan }).setDepth(32);
+    this.goal = scene.add.text(392, 84, '', { ...style, fontSize: '15px', fontStyle: 'bold', color: Colors.cyan }).setDepth(32);
     this.big = scene.add.text(VIRTUAL_WIDTH / 2, 150, '', { ...style, fontSize: '64px', strokeThickness: 6 }).setOrigin(0.5).setDepth(35);
   }
 

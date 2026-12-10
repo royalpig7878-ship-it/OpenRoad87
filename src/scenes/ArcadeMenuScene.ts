@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { audio } from '../audio/AudioManager';
-import { SceneKeys, TextureKeys, Colors, FONT } from '../core/config';
+import { SceneKeys, TextureKeys, Colors, FONT, MIN_TEXT } from '../core/config';
 import { ARCADE_MEDAL_PAY, CHALLENGES, ChallengeDef, Medal } from '../arcade/Challenges';
 import { medalFor } from '../arcade/ArcadeSession';
 import { ENVIRONMENTS, getEnvironment } from '../road/environments/Environments';
@@ -84,6 +84,7 @@ export class ArcadeMenuScene extends Phaser.Scene {
   }
 
   private text(x: number, y: number, s: string, size = 14, color: string = Colors.white, bold = true): Phaser.GameObjects.Text {
+    size = Math.max(size, MIN_TEXT); // readable on a phone (the whole game is scaled down to fit)
     const t = this.add.text(x, y, s, { fontFamily: FONT, resolution: 2, fontSize: `${size}px`, fontStyle: bold ? 'bold' : 'normal', color, stroke: '#000000', strokeThickness: size > 16 ? 3 : 2, wordWrap: { width: 540 } });
     this.view.add(t);
     return t;
@@ -102,7 +103,7 @@ export class ArcadeMenuScene extends Phaser.Scene {
       audio.sfx('uiSelect');
       onClick();
     });
-    const t = this.add.text(cx, cy, label, { fontFamily: FONT, resolution: 2, fontSize: `${Math.round(18 * scale)}px`, fontStyle: 'bold', color: Colors.white, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
+    const t = this.add.text(cx, cy, label, { fontFamily: FONT, resolution: 2, fontSize: `${Math.max(16, Math.round(18 * scale))}px`, fontStyle: 'bold', color: Colors.white, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
     this.view.add([img, t]);
   }
 
@@ -110,7 +111,7 @@ export class ArcadeMenuScene extends Phaser.Scene {
     this.view.removeAll(true);
     const p = getProfile();
     this.text(24, 18, 'ARCADE', 36, Colors.yellow);
-    this.text(24, 62, `DRIVING: ${getVehicle(p.selectedVehicle).name.toUpperCase()}`, 12, Colors.cyan);
+    this.text(24, 62, `DRIVING: ${getVehicle(p.selectedVehicle).name.toUpperCase()}`, 14, Colors.cyan).setBackgroundColor('#000000b0').setPadding(4, 2, 4, 2);
 
     // Challenge list.
     CHALLENGES.forEach((c, i) => {
@@ -165,6 +166,7 @@ export class ArcadeMenuScene extends Phaser.Scene {
 
     this.button(PANEL.x + 130, PANEL.y + PANEL.h - 28, 'START', () => void this.start(), 0.8);
     this.button(PANEL.x + 330, PANEL.y + PANEL.h - 28, 'BACK', () => this.back(), 0.8);
+    this.rect(0, 514, 960, 26, 0x000000, 0.6);
     this.text(16, 520, 'UP/DOWN challenge   LEFT/RIGHT road   ENTER start   ESC back', 12, '#c8c4d8', false);
   }
 }

@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { audio } from '../audio/AudioManager';
 import { saveManager } from '../save/SaveManager';
-import { SceneKeys, TextureKeys, Colors, FONT } from '../core/config';
+import { SceneKeys, TextureKeys, Colors, FONT, MIN_TEXT } from '../core/config';
 import { VEHICLES, getVehicle } from '../vehicles/VehicleRoster';
 import { VehicleSpec } from '../vehicles/VehicleSpec';
 import { getProfile } from '../economy/currentProfile';
@@ -200,6 +200,7 @@ export class GarageScene extends Phaser.Scene {
   // ------------------------------------------------------------------ drawing
 
   private text(x: number, y: number, s: string, size = 14, color: string = Colors.white, bold = true): Phaser.GameObjects.Text {
+    size = Math.max(size, MIN_TEXT); // readable on a phone (the whole game is scaled down to fit)
     const t = this.add.text(x, y, s, { fontFamily: FONT, resolution: 2, fontSize: `${size}px`, fontStyle: bold ? 'bold' : 'normal', color, stroke: '#000000', strokeThickness: size > 16 ? 3 : 2 });
     this.view.add(t);
     return t;
@@ -219,7 +220,7 @@ export class GarageScene extends Phaser.Scene {
       audio.sfx('uiSelect');
       onClick();
     });
-    const t = this.add.text(cx, cy, label, { fontFamily: FONT, resolution: 2, fontSize: `${Math.round(18 * scale)}px`, fontStyle: 'bold', color: enabled ? Colors.white : Colors.grey, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
+    const t = this.add.text(cx, cy, label, { fontFamily: FONT, resolution: 2, fontSize: `${Math.max(16, Math.round(18 * scale))}px`, fontStyle: 'bold', color: enabled ? Colors.white : Colors.grey, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
     this.view.add([img, t]);
   }
 

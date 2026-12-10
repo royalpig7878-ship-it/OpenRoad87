@@ -436,7 +436,7 @@ export class RoadTestScene extends Phaser.Scene {
     const info = makeRivalArt(this, rival);
     this.rival = new RivalCar(rival, this.cfg.lanes);
     this.rivalView = new TrafficRenderer(this, this.road, this.cfg, { [this.rival.car.type.texture]: info }, 1);
-    this.rivalTag = this.add.text(0, 0, rival.name, { fontFamily: FONT, resolution: 2, fontSize: '13px', fontStyle: 'bold', color: '#ffffff', stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5, 1).setDepth(12).setVisible(false);
+    this.rivalTag = this.add.text(0, 0, rival.name, { fontFamily: FONT, resolution: 2, fontSize: '15px', fontStyle: 'bold', color: '#ffffff', stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5, 1).setDepth(12).setVisible(false);
     this.traffic.extras = [...this.police.units, this.rival.car]; // traffic gives the rival room too
     this.showPopup(level > 0 ? `${rival.name}: "Rematch! I am faster this time."` : `${rival.name}: "${rival.intro}"`, '#ffd23f');
     this.popup.setFontSize(18).setY(230);

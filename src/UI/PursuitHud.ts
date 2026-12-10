@@ -25,7 +25,7 @@ export class PursuitHud {
     this.icon = scene.add.image(60, 70, 'ui_police_alert').setDepth(32).setVisible(false);
     const style = { fontFamily: FONT, resolution: 2, fontSize: '16px', fontStyle: 'bold', color: Colors.white, stroke: '#000000', strokeThickness: 3 };
     this.title = scene.add.text(86, 52, '', { ...style, fontSize: '20px' }).setDepth(32);
-    this.sub = scene.add.text(86, 76, '', { ...style, fontSize: '13px', fontStyle: 'normal' }).setDepth(32);
+    this.sub = scene.add.text(86, 76, '', { ...style, fontSize: '15px' }).setDepth(32);
     this.limit = scene.add.text(46, 48, '', { fontFamily: FONT, resolution: 2, fontSize: '14px', fontStyle: 'bold', color: '#000000' }).setDepth(32).setOrigin(0.5);
     this.card = scene.add
       .text(VIRTUAL_WIDTH / 2, 210, '', { ...style, fontSize: '22px', align: 'center', backgroundColor: '#000000cc', padding: { x: 18, y: 12 } })

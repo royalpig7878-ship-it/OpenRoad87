@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { audio } from '../audio/AudioManager';
-import { SceneKeys, TextureKeys, Colors, FONT } from '../core/config';
+import { SceneKeys, TextureKeys, Colors, FONT, MIN_TEXT } from '../core/config';
 import { ArcadeResult, Outcome } from '../arcade/ArcadeSession';
 import { getChallenge } from '../arcade/Challenges';
 import { getProfile } from '../economy/currentProfile';
@@ -64,7 +64,7 @@ export class ResultsScene extends Phaser.Scene {
     this.add.rectangle(480, 270, 960, 540, 0x000000, 0.35);
     this.add.rectangle(480, 238, 520, 434, 0x0c0a1a, 0.9).setStrokeStyle(3, 0xffd23f);
 
-    const style = (size: number, color: string = Colors.white, bold = true) => ({ fontFamily: FONT, resolution: 2, fontSize: `${size}px`, fontStyle: bold ? 'bold' : 'normal', color, stroke: '#000000', strokeThickness: size > 16 ? 4 : 2 });
+    const style = (size: number, color: string = Colors.white, bold = true) => ({ fontFamily: FONT, resolution: 2, fontSize: `${Math.max(size, MIN_TEXT)}px`, fontStyle: bold ? 'bold' : 'normal', color, stroke: '#000000', strokeThickness: size > 16 ? 4 : 2 });
     const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
     this.add.text(480, 56, (job ? (job.challenge.rival ? job.name : `JOB: ${job.name}`) : def.name).toUpperCase(), style(16, Colors.cyan)).setOrigin(0.5);
     const [head, headColor] = job?.challenge.rival && r.success ? ['YOU WIN!', '#60ff90'] : HEADLINE[r.outcome];
