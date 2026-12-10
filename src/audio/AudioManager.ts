@@ -28,6 +28,9 @@ class AudioManager {
   /** Song files (public/assets/audio/music, listed in songs.json). They replace the built-in tunes. */
   private songs: SongPlayer | null = null;
   private songsLoaded: Promise<void> | null = null;
+  /** True once the song list has been read (or failed to load): until then nothing plays, so a built-in tune
+   *  does not start for a moment before your own song takes over. */
+  private listReady = false;
   private duck = 1;
   private listening = false;
 
@@ -135,6 +138,7 @@ class AudioManager {
 
   private startMusic(): void {
     if (!this.ctx || !this.music || !this.musicBus) return;
+    if (!this.listReady) return; // loadSongList starts the music once it knows which songs there are
     const name = this.songFor(this.wantedTrack, this.wantedSongs);
     if (name) this.music.play(null);
     else this.music.play(this.wantedTrack);
@@ -142,12 +146,19 @@ class AudioManager {
   }
 
   private async loadSongList(): Promise<void> {
+    // A very slow connection should not mean silence: after 4 s the built-in tunes start (your songs take over later).
+    window.setTimeout(() => {
+      if (this.listReady) return;
+      this.listReady = true;
+      this.startMusic();
+    }, 4000);
     try {
       const r = await fetch('assets/audio/music/songs.json');
       if (r.ok) this.songs?.setList(parseSongList(await r.json()));
     } catch {
       // No song list: the built-in tunes play.
     }
+    this.listReady = true;
     this.startMusic();
   }
 
