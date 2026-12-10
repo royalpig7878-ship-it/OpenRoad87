@@ -18,6 +18,7 @@ import { recordScore } from '../economy/Profile';
 import { JobDef } from '../career/Jobs';
 import { FreeGigs } from '../systems/FreeGigs';
 import { GigHud } from '../UI/GigHud';
+import { sceneryHit } from '../road/SceneryCollision';
 import { AREA_SLOTS, areaAt, buildArea, buildEndless, endlessDifficulty, gigPayFactor, nextEnv, setArea } from '../road/environments/EndlessRoad';
 import { RadioHud } from '../UI/RadioHud';
 import { RADIO } from '../audio/SongPlayer';
@@ -168,6 +169,10 @@ export class RoadTestScene extends Phaser.Scene {
   private steamGfx!: Phaser.GameObjects.Graphics;
   private puffs: { x: number; y: number; r: number; vx: number; vy: number; life: number; max: number; dark: boolean }[] = [];
   private puffClock = 0;
+  /** Seconds before another crash into roadside things counts (scraping along one is one crash). */
+  private sceneryCooldown = 0;
+  /** Crashes into roadside things this drive (count as crashes in arcade scoring). */
+  private sceneryCrashes = 0;
   /** Seconds stopped with an empty tank (free drive tows the car and adds a little gas). */
   private dryStill = 0;
   /** Seconds stopped with a blown engine (free drive tows the car after a moment). */
@@ -254,6 +259,8 @@ export class RoadTestScene extends Phaser.Scene {
     this.puffs = [];
     this.blownStill = 0;
     this.dryStill = 0;
+    this.sceneryCooldown = 0;
+    this.sceneryCrashes = 0;
     this.weather = new WeatherRenderer(this, this.cfg.horizonY);
     this.sky = new DynamicWeather(WORLDS[this.worldIndex].envs[0].id, Math.random, this.challengeDef?.weather);
     this.windshield = new Windshield(this);
@@ -600,7 +607,7 @@ export class RoadTestScene extends Phaser.Scene {
     const a = this.arcade!;
     const ev = a.update(dt, {
       speedKph: s.speedKph, damage: s.damage, fuel: s.fuel, engineBlown: this.model.state.engineBlown,
-      nearMisses: this.traffic.stats.nearMisses, trafficHits: this.traffic.stats.hits,
+      nearMisses: this.traffic.stats.nearMisses, trafficHits: this.traffic.stats.hits + this.sceneryCrashes,
       escapes: this.escapeCount, busted: this.police.state === 'busted', rivalM: this.rival?.distanceM,
     });
     if (a.phase === 'countdown') {
@@ -929,6 +936,22 @@ export class RoadTestScene extends Phaser.Scene {
     this.reactToEngine(dt, s);
     this.flash = Math.max(0, this.flash - dt);
     if (s.events.includes('barrier_hit')) this.shake = 6;
+    // Trees, rocks, poles and buildings beside the road are solid.
+    const thing = sceneryHit(this.world.segments, seg.index, s.playerX, this.sceneryArt, this.cfg);
+    if (thing) {
+      const first = this.sceneryCooldown <= 0;
+      if (first) {
+        const impact = s.speedKph;
+        this.sceneryCrashes++;
+        this.flash = 0.35;
+        this.shake = 10;
+        this.showPopup('CRASH!', '#ff5a4a');
+        this.driveAudio.sfx('crash', { level: Math.min(1, 0.3 + impact / 90), pan: Math.sign(thing.item.x) * 0.7 });
+      }
+      this.model.applySceneryHit(thing.pushX, thing.side, first);
+      this.sceneryCooldown = 0.6;
+    }
+    this.sceneryCooldown = Math.max(0, this.sceneryCooldown - dt);
     this.shake = Math.max(0, this.shake - dt * 14);
 
     // Pickups lying on the road.
@@ -960,7 +983,7 @@ export class RoadTestScene extends Phaser.Scene {
     // Police: speeding or crashing where a cop can see you builds heat; patrols, speed traps and pursuits run here.
     const here0 = blendAt(this.world, seg.index);
     this.police.setSpeedLimit(mphToKph(this.world.zones[here0.zone].env.speedLimitMph));
-    const pev = this.police.update(dt, player, { trafficHits: trafficHitsNow, barrierHits: s.events.includes('barrier_hit') ? 1 : 0, nearMisses: nearMissesNow });
+    const pev = this.police.update(dt, player, { trafficHits: trafficHitsNow, barrierHits: s.events.includes('barrier_hit') || s.events.includes('scenery_hit') ? 1 : 0, nearMisses: nearMissesNow });
     for (const hit of pev.hits) {
       this.model.applyTrafficHit(hit);
       this.flash = 0.3;
@@ -994,7 +1017,7 @@ export class RoadTestScene extends Phaser.Scene {
 
     if (this.arcade && this.rival) this.stepRival(dt, s);
     if (this.arcade) this.stepArcade(dt, s);
-    else if (this.gigs) this.stepGigs(dt, s, nearMissesNow, trafficHitsNow + pev.hits.length);
+    else if (this.gigs) this.stepGigs(dt, s, nearMissesNow, trafficHitsNow + pev.hits.length + (s.events.includes('scenery_hit') ? 1 : 0));
     if (this.endless) this.stepEndless(s.position);
 
     // Where are we in the world? Near a zone boundary two environments blend.

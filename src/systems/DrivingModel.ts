@@ -20,7 +20,7 @@ export interface RoadSample {
 }
 
 export type DrivingEvent =
-  | 'shift' | 'barrier_hit' | 'traffic_hit' | 'out_of_fuel'
+  | 'shift' | 'barrier_hit' | 'traffic_hit' | 'scenery_hit' | 'out_of_fuel'
   /** Engine temperature crossed the warning mark (redlining too long). */
   | 'engine_hot'
   /** Engine overheated: limp mode, much less power until it cools. */
@@ -133,6 +133,8 @@ const approach = (v: number, target: number, rate: number) => (v < target ? Math
  */
 /** Share of the car's speed that counts as impact when it hits a guardrail (traffic hits use their own rule). */
 export const BARRIER_IMPACT_FACTOR = 0.3;
+/** Damage from hitting a tree, rock or pole, per km/h (harder than a guardrail, which gives a little). */
+export const SCENERY_IMPACT_FACTOR = 0.5;
 
 export class DrivingModel {
   readonly transmission: Transmission;
@@ -227,6 +229,25 @@ export class DrivingModel {
     s.lateralVel = -hit.side * 1.1;
     s.steerAngle = 0;
     s.events.push('traffic_hit');
+  }
+
+  /**
+   * Response to hitting something solid beside the road (a tree, rock, pole...): damage from the speed, most of the
+   * speed lost, and the car shoved clear of it (to `pushX`, on the side it came from) pointing back toward the road.
+   * `firstHit` is false while the car is still pressed against the same thing: no extra damage then.
+   */
+  applySceneryHit(pushX: number, side: -1 | 1, firstHit: boolean): void {
+    const s = this.state;
+    if (firstHit) {
+      this.applyImpact(s.speedKph * SCENERY_IMPACT_FACTOR);
+      s.speedKph *= 0.2;
+      s.events.push('scenery_hit');
+    }
+    s.playerX = pushX;
+    // Pointed back toward the road when the shove was that way; otherwise straight on.
+    s.heading = side === -Math.sign(pushX) ? side * 0.03 : 0;
+    s.lateralVel = s.heading * Math.max(1, s.speedKph / 3.6);
+    s.steerAngle = 0;
   }
 
   private surfaceAt(x: number): Surface {

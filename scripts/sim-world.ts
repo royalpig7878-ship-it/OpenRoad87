@@ -9,6 +9,11 @@ import { COVER_EDGE, drawGrass, drawGrid, drawSandDetail, shadeColor } from '../
 import { wetColor } from '../src/road/WetRoad';
 import { DEFAULT_ROAD_CONFIG } from '../src/road/TestTrack';
 import { Rng } from '../src/traffic/Rng';
+import { DrivingModel } from '../src/systems/DrivingModel';
+import { VEHICLES } from '../src/vehicles/VehicleRoster';
+import { emptyInput } from '../src/controls/InputState';
+import { roadEdges } from '../src/road/RoadLayout';
+import { sceneryHit, solidHalfWidth, solidShare } from '../src/road/SceneryCollision';
 import { TrackBuilder } from '../src/road/TrackBuilder';
 import { randomRoad } from '../src/road/RandomRoad';
 import { AREA_SEGMENTS, AREA_SLOTS, buildArea, buildEndless, endlessDifficulty, nextEnv, setArea } from '../src/road/environments/EndlessRoad';
@@ -318,6 +323,56 @@ console.log('--- endless free-drive road ---');
   check('endless: the next area is never the same as this one, and all areas come up', repeats === 0 && seen.size === pool.length);
   const d = [0, 1, 3, 6, 20].map(endlessDifficulty);
   check('endless: it gets harder the farther you go', d[0].traffic === 'easy' && d[4].traffic === 'extreme' && d[0].police === 1 && d[4].police === 4 && d.every((x, i) => i === 0 || x.police >= d[i - 1].police));
+}
+
+console.log('--- crashing into roadside things ---');
+{
+  const shoulder = roadEdges(cfg.lanes).shoulder;
+  let solidKinds = new Set<string>(), softKinds = new Set<string>(), intoShoulder: string[] = [], tooWide: string[] = [];
+  for (const env of ENVIRONMENTS) {
+    const w = buildWorld(cfg, [env], art, 11);
+    for (const seg of w.segments) for (const it of seg.scenery) {
+      const half = solidHalfWidth(it, art, cfg);
+      (half > 0 ? solidKinds : softKinds).add(it.texture);
+      if (half > 0 && Math.abs(it.x) - half < shoulder && !intoShoulder.includes(it.texture)) intoShoulder.push(it.texture);
+      if (half > 0 && solidShare(it.texture) < 0.3 && half * 2 * (cfg.roadWidth / 381) > 2.5 && !tooWide.includes(it.texture)) tooWide.push(it.texture);
+    }
+  }
+  check('scenery: trees, rocks, poles and buildings are solid', ['scenery_pine_tree', 'scenery_rock_large', 'country_telephone_pole', 'desert_rock'].every((k) => solidKinds.has(k)), `${solidKinds.size} solid kinds`);
+  check('scenery: grass, flowers and crops are soft (drive through)', ['scenery_grass_tuft', 'scenery_wildflowers', 'country_wheat'].every((k) => softKinds.has(k) && !solidKinds.has(k)));
+  check('scenery: nothing solid pokes onto the shoulder', intoShoulder.length === 0, intoShoulder.join(', '));
+  check('scenery: poles and trunks are thin (under 2.5 m)', tooWide.length === 0, tooWide.join(', '));
+
+  // A rock beside the road: driving into it hits, and the push leaves the car clear of it.
+  const segs = buildWorld(cfg, [ENVIRONMENTS[0]], art, 3).segments.slice(0, 20);
+  for (const s of segs) s.scenery = [];
+  const rock = { texture: 'scenery_rock_large', x: 2.4, scale: 1 };
+  segs[5].scenery.push(rock);
+  const half = solidHalfWidth(rock, art, cfg);
+  const hit = sceneryHit(segs, 4, 2.4 - half, art, cfg);
+  check('scenery: driving into a rock is a crash', !!hit && hit.item === rock && hit.side === -1);
+  check('scenery: the crash pushes the car clear, back toward the road', !!hit && hit.pushX < 2.4 - half && !sceneryHit(segs, 4, hit.pushX, art, cfg));
+  // Dead center into a tree near the edge: shoved toward the road, never out past the edge (that would pin you).
+  const tree = { texture: 'forest_deciduous_tree', x: 2.84, scale: 1.3 };
+  segs[5].scenery = [tree];
+  const head = sceneryHit(segs, 4, 2.84, art, cfg);
+  check('scenery: hitting a tree dead center pushes you toward the road', !!head && head.side === -1 && Math.abs(head.pushX) < 3);
+  // Driving on with the gas down after a crash: the car always gets past (never pinned against it).
+  {
+    const m = new DrivingModel(VEHICLES[0], roadEdges(cfg.lanes), segs.length * cfg.segmentLength);
+    m.state.playerX = 2.84; m.state.speedKph = 40;
+    let pos = 0, crashes = 0, cool = 0;
+    for (let tt = 0; tt < 10 && pos < 12 * cfg.segmentLength; tt += 1 / 60) {
+      const st = m.update(1 / 60, { ...emptyInput(), throttle: 1 }, { curve: 0, barrier: false });
+      pos = st.position;
+      const h = sceneryHit(segs, Math.floor(pos / cfg.segmentLength), st.playerX, art, cfg);
+      if (h) { m.applySceneryHit(h.pushX, h.side, cool <= 0); if (cool <= 0) crashes++; cool = 0.6; }
+      cool -= 1 / 60;
+    }
+    check('scenery: after a crash you can drive on past it', pos >= 12 * cfg.segmentLength && crashes === 1, `${crashes} crash(es), got ${(pos / cfg.segmentLength).toFixed(0)} segments`);
+  }
+  check('scenery: on the road nothing is hit', !sceneryHit(segs, 4, 0.9, art, cfg) && !sceneryHit(segs, 4, -2.4, art, cfg));
+  check('scenery: a rock behind you is not hit', !sceneryHit(segs, 6, 2.4, art, cfg));
 }
 
 console.log(failures === 0 ? '\nALL WORLD CHECKS PASSED' : `\n${failures} WORLD CHECK(S) FAILED`);
