@@ -16,13 +16,13 @@ export interface UpgradeDef {
 }
 
 export const UPGRADES: Record<UpgradeKey, UpgradeDef> = {
-  engine: { key: 'engine', name: 'ENGINE', effect: '+3.5% TOP SPEED, +7% ACCEL', icon: 'ui_engine', costFactor: 1.5 },
-  transmission: { key: 'transmission', name: 'TRANSMISSION', effect: '+4% ACCEL, FASTER SHIFTS', icon: 'ui_transmission', costFactor: 1.2 },
-  tires: { key: 'tires', name: 'TIRES', effect: '+0.04 GRIP, +3% BRAKING', icon: 'ui_tire', costFactor: 0.8 },
-  brakes: { key: 'brakes', name: 'BRAKES', effect: '+8% BRAKING', icon: 'ui_brake', costFactor: 0.8 },
-  suspension: { key: 'suspension', name: 'SUSPENSION', effect: '+7% TOUGHNESS, +0.015 GRIP', icon: 'ui_damage', costFactor: 1.0 },
-  fuel: { key: 'fuel', name: 'FUEL TANK', effect: '+12% FUEL CAPACITY', icon: 'ui_fuel', costFactor: 0.5 },
-  handling: { key: 'handling', name: 'HANDLING', effect: '+0.05 STEERING GRIP', icon: 'ui_speed', costFactor: 1.0 },
+  engine: { key: 'engine', name: 'ENGINE', effect: 'MORE SPEED + PICKUP', icon: 'ui_engine', costFactor: 1.5 },
+  transmission: { key: 'transmission', name: 'TRANSMISSION', effect: 'QUICKER SHIFTS', icon: 'ui_transmission', costFactor: 1.2 },
+  tires: { key: 'tires', name: 'TIRES', effect: 'GRIP + BRAKING', icon: 'ui_tire', costFactor: 0.8 },
+  brakes: { key: 'brakes', name: 'BRAKES', effect: 'STOPS SHORTER', icon: 'ui_brake', costFactor: 0.8 },
+  suspension: { key: 'suspension', name: 'SUSPENSION', effect: 'TOUGHER + GRIP', icon: 'ui_damage', costFactor: 1.0 },
+  fuel: { key: 'fuel', name: 'FUEL TANK', effect: 'BIGGER TANK', icon: 'ui_fuel', costFactor: 0.5 },
+  handling: { key: 'handling', name: 'HANDLING', effect: 'SHARPER STEERING', icon: 'ui_speed', costFactor: 1.0 },
 };
 
 /**

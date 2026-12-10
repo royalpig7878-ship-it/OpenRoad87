@@ -235,10 +235,12 @@ export class GarageScene extends Phaser.Scene {
     const tuned = owned ? effectiveSpec(p, spec.id) : spec;
 
     // Header: money, reputation, tabs.
+    // Dark backing so the money, name and stats stay readable over the busy workshop wall.
+    this.rect(10, 6, 566, 236, 0x0c0a1a, 0.78);
     const coin = this.add.image(30, 26, 'ui_coin');
     this.view.add(coin);
     this.text(52, 14, money(p.money), 22, Colors.yellow);
-    this.text(24, 40, `REPUTATION ${p.reputation}`, 12, Colors.grey);
+    this.text(24, 42, `REPUTATION ${p.reputation}`, 13, '#c8c4d8');
     this.tab(PANEL.x + 8, 'SHOWROOM', 'showroom');
     this.tab(PANEL.x + 176, 'WORKSHOP', 'workshop');
 
@@ -259,6 +261,7 @@ export class GarageScene extends Phaser.Scene {
     // Footer buttons and hints.
     this.button(PANEL.x + 90, 468, 'DRIVE', () => void this.drive(), owns(p, p.selectedVehicle), 0.62);
     this.button(PANEL.x + 254, 468, 'BACK', () => this.back(), true, 0.62);
+    this.rect(0, 514, 960, 26, 0x000000, 0.6);
     this.text(16, 520, 'ARROWS select   TAB showroom/workshop   ENTER act   D drive   ESC back' + (import.meta.env.DEV ? '   C dev cash' : ''), 12, '#c8c4d8', false);
   }
 
@@ -285,15 +288,15 @@ export class GarageScene extends Phaser.Scene {
       const x = 24 + (i % 2) * 280;
       const y = 126 + Math.floor(i / 2) * 36;
       const cur = st.get(tuned) / st.max;
-      this.text(x, y, st.label, 12, Colors.grey);
-      this.text(x + 100, y, st.fmt(tuned), 12, Colors.white);
+      this.text(x, y, st.label, 13, '#c8c4d8');
+      this.text(x + 100, y, st.fmt(tuned), 13, Colors.white);
       this.rect(x, y + 16, 250, 8, 0x000000, 0.7);
       this.rect(x, y + 16, 250 * Math.min(1, cur), 8, 0x4de1ff);
       if (preview) {
         const next = Math.min(1, st.get(preview) / st.max);
         if (next > cur + 0.001) {
           this.rect(x + 250 * Math.min(1, cur), y + 16, 250 * (next - Math.min(1, cur)), 8, 0x60ff90);
-          this.text(x + 184, y, `> ${st.fmt(preview)}`, 12, '#60ff90');
+          this.text(x + 184, y, `> ${st.fmt(preview)}`, 13, '#60ff90');
         }
       }
     });
@@ -342,11 +345,11 @@ export class GarageScene extends Phaser.Scene {
         }
       });
       this.view.add(this.add.image(PANEL.x + 30, y + 18, UPGRADES[key].icon).setScale(0.75));
-      this.text(PANEL.x + 54, y + 3, UPGRADES[key].name, 14, Colors.white);
-      this.text(PANEL.x + 54, y + 20, UPGRADES[key].effect, 10, Colors.grey, false);
+      this.text(PANEL.x + 54, y + 1, UPGRADES[key].name, 15, Colors.white);
+      this.text(PANEL.x + 54, y + 18, UPGRADES[key].effect, 12, '#c8c4d8');
       for (let l = 0; l < MAX_UPGRADE_LEVEL; l++) this.rect(PANEL.x + 214 + l * 16, y + 12, 12, 12, l < lv[key] ? 0x4de1ff : 0x000000, 1, 0x4de1ff);
       const cost = nextUpgradeCost(p, spec.id, key);
-      this.text(PANEL.x + 270, y + 10, cost === null ? 'MAX' : money(cost), 13, cost === null ? '#60ff90' : p.money >= cost ? Colors.yellow : '#ff6050');
+      this.text(PANEL.x + 270, y + 8, cost === null ? 'MAX' : money(cost), 15, cost === null ? '#60ff90' : p.money >= cost ? Colors.yellow : '#ff6050');
     });
     // Repair row.
     const i = UPGRADE_KEYS.length;
@@ -362,12 +365,12 @@ export class GarageScene extends Phaser.Scene {
       }
     });
     this.view.add(this.add.image(PANEL.x + 30, y + 16, 'ui_repair').setScale(0.75));
-    this.text(PANEL.x + 54, y + 2, 'REPAIR', 14, Colors.white);
-    this.rect(PANEL.x + 54, y + 20, 120, 8, 0x000000, 0.8);
-    this.rect(PANEL.x + 54, y + 20, 120 * (dmg / 100), 8, dmg > 50 ? 0xe8344a : 0xffb020);
-    this.text(PANEL.x + 180, y + 16, `${Math.round(dmg)}%`, 11, Colors.white);
+    this.text(PANEL.x + 54, y + 1, 'REPAIR', 15, Colors.white);
+    this.rect(PANEL.x + 54, y + 20, 100, 8, 0x000000, 0.8);
+    this.rect(PANEL.x + 54, y + 20, 100 * (dmg / 100), 8, dmg > 50 ? 0xe8344a : 0xffb020);
+    this.text(PANEL.x + 162, y + 15, `${Math.round(dmg)}% DAMAGE`, 12, Colors.white);
     const cost = fullRepairCost(p, spec.id);
-    this.text(PANEL.x + 270, y + 10, dmg > 0 ? money(cost) : 'OK', 13, dmg > 0 ? (p.money >= cost ? Colors.yellow : '#ff9a4a') : '#60ff90');
+    this.text(PANEL.x + 270, y + 8, dmg > 0 ? money(cost) : 'OK', 15, dmg > 0 ? (p.money >= cost ? Colors.yellow : '#ff9a4a') : '#60ff90');
 
     // Gas row: the tank carries over between drives, so fill up here.
     const gi = UPGRADE_KEYS.length + 1;
@@ -383,12 +386,12 @@ export class GarageScene extends Phaser.Scene {
       }
     });
     this.view.add(this.add.image(PANEL.x + 30, gy + 16, 'ui_fuel').setScale(0.75));
-    this.text(PANEL.x + 54, gy + 2, 'GAS UP', 14, Colors.white);
-    this.rect(PANEL.x + 54, gy + 20, 120, 8, 0x000000, 0.8);
-    this.rect(PANEL.x + 54, gy + 20, 120 * fuel, 8, fuel < 0.2 ? 0xe8344a : 0x4de1ff);
-    this.text(PANEL.x + 180, gy + 16, `${Math.round(fuel * 100)}%`, 11, Colors.white);
+    this.text(PANEL.x + 54, gy + 1, 'GAS UP', 15, Colors.white);
+    this.rect(PANEL.x + 54, gy + 20, 100, 8, 0x000000, 0.8);
+    this.rect(PANEL.x + 54, gy + 20, 100 * fuel, 8, fuel < 0.2 ? 0xe8344a : 0x4de1ff);
+    this.text(PANEL.x + 162, gy + 15, `${Math.round(fuel * 100)}% FULL`, 12, Colors.white);
     const gasCost = gasUpCost(p, spec.id);
-    this.text(PANEL.x + 270, gy + 9, fuel < 0.999 ? money(gasCost) : 'FULL', 13, fuel < 0.999 ? (p.money >= gasCost ? Colors.yellow : '#ff9a4a') : '#60ff90');
+    this.text(PANEL.x + 270, gy + 8, fuel < 0.999 ? money(gasCost) : 'FULL', 15, fuel < 0.999 ? (p.money >= gasCost ? Colors.yellow : '#ff9a4a') : '#60ff90');
 
     const label = this.cursor < UPGRADE_KEYS.length ? 'UPGRADE' : this.cursor === gi ? (fuel < 0.999 ? 'GAS UP' : 'TANK FULL') : dmg > 0 ? 'REPAIR' : 'NO DAMAGE';
     this.button(PANEL.x + PANEL.w / 2, PANEL.y + 34 + 9 * ROW + 18, label, () => this.act(), true, 0.95, true);

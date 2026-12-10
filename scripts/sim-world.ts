@@ -255,5 +255,27 @@ console.log('--- dynamic weather and wipers ---');
   check('a sweep clears everything in reach, including the road ahead', missed === 0 && wiperReaches(480, 250));
 }
 
+console.log('--- curve signs ---');
+{
+  // Every curve warning sign must point the way the road actually bends (the art points right; left bends mirror it).
+  let signs = 0, wrong = 0;
+  for (const env of ENVIRONMENTS) {
+    if (!env.signs) continue;
+    for (let seed = 1; seed <= 6; seed++) {
+      const w = buildWorld(cfg, [env], art, seed * 131);
+      const n = w.segments.length;
+      w.segments.forEach((seg, i) => {
+        for (const it of seg.scenery) {
+          if (it.texture !== env.signs!.curve) continue;
+          signs++;
+          const bend = w.segments[(i + 22) % n].curve;
+          if (!!it.flip !== bend < 0) wrong++;
+        }
+      });
+    }
+  }
+  check('curve signs point the way the road bends', signs > 50 && wrong === 0, `${signs} signs, ${wrong} wrong`);
+}
+
 console.log(failures === 0 ? '\nALL WORLD CHECKS PASSED' : `\n${failures} WORLD CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

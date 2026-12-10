@@ -97,7 +97,8 @@ export function placeScenery(segments: RoadSegment[], zones: Zone[], art: Record
     if (signs) {
       for (let i = zone.start + 25; i < zone.end - 5; i++) {
         const entering = Math.abs(segments[i].curve) >= 3 && Math.abs(segments[i - 1].curve) < 3;
-        if (entering && rng.next() < 0.8) add(i - 22, signs.curve, 1.85, 1.95, 1, [1, 1]);
+        // The arrow art points right: mirror it for a left-hand bend so the sign matches the road.
+        if (entering && rng.next() < 0.8) add(i - 22, signs.curve, 1.85, 1.95, 1, [1, 1], segments[i].curve < 0);
       }
       let next = zone.start + rng.range(60, 140);
       let k = 0;
