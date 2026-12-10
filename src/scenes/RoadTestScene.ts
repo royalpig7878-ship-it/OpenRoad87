@@ -18,9 +18,10 @@ import { recordScore } from '../economy/Profile';
 import { JobDef } from '../career/Jobs';
 import { FreeGigs } from '../systems/FreeGigs';
 import { GigHud } from '../UI/GigHud';
+import { AREA_SLOTS, areaAt, buildArea, buildEndless, endlessDifficulty, gigPayFactor, nextEnv, setArea } from '../road/environments/EndlessRoad';
 import { RadioHud } from '../UI/RadioHud';
 import { RADIO } from '../audio/SongPlayer';
-import { rankFor } from '../career/Career';
+import { isEnvUnlocked, rankFor } from '../career/Career';
 import { findJob, finishJob } from '../career/Daily';
 import { RivalCar } from '../career/RivalCar';
 import { getRival } from '../career/Rivals';
@@ -49,7 +50,7 @@ import { saveManager } from '../save/SaveManager';
 import { MuteButton } from '../UI/MuteButton';
 import { DriveAudio, EngineInit } from '../audio/DriveAudio';
 import { buildDriveFrame } from '../audio/driveFrame';
-import { kphToMph, mphToKph, litresToGallons } from '../systems/units';
+import { kphToMph, mphToKph, litresToGallons, fmtMiles } from '../systems/units';
 
 // Phaser names digit keys with words.
 const DIGIT_KEYS = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX'];
@@ -123,6 +124,16 @@ export class RoadTestScene extends Phaser.Scene {
   /** Arcade state (undefined in free drive / developer mode). */
   private challengeDef?: ChallengeDef;
   private startEnvId?: string;
+  /** Endless free drive: the options it was started with, and where it has got to. */
+  private freeOpts?: { cops: boolean };
+  private endless = false;
+  /** Areas driven through before this one (0 = the first area). */
+  private stage = 0;
+  private areaSlot = 0;
+  /** The area slot whose next area has already been built. */
+  private areaPreparedFor = -1;
+  private earnedBefore = 0;
+  private startDistanceM = 0;
   private job?: JobDef;
   private arcade?: ArcadeSession;
   private rival?: RivalCar;
@@ -166,11 +177,21 @@ export class RoadTestScene extends Phaser.Scene {
     super(SceneKeys.RoadTest);
   }
 
-  init(data?: { fromGarage?: boolean; challengeId?: string; jobId?: string; envId?: string }): void {
+  init(data?: { fromGarage?: boolean; challengeId?: string; jobId?: string; envId?: string; free?: { cops: boolean } }): void {
     this.fromGarage = !!data?.fromGarage;
+    this.freeOpts = data?.challengeId || data?.jobId ? undefined : data?.free;
     this.job = data?.jobId ? findJob(data.jobId) : undefined;
     this.challengeDef = this.job ? this.job.challenge : data?.challengeId ? getChallenge(data.challengeId) : undefined;
     this.startEnvId = data?.envId ?? this.challengeDef?.env;
+    // Endless free drive: carries on from the saved drive (the free-drive menu sets up a new one).
+    const fd = this.freeOpts ? getProfile().freeDrive : null;
+    this.endless = !!fd;
+    if (fd) {
+      this.stage = fd.stage;
+      this.startEnvId = fd.envId;
+      this.earnedBefore = fd.earned;
+      this.startDistanceM = fd.distanceM;
+    }
   }
 
   /** The car as the player has it: upgrades applied, and the damage it has carried over from earlier drives. */
@@ -202,6 +223,9 @@ export class RoadTestScene extends Phaser.Scene {
     this.gigHud = undefined;
     this.radioHud = undefined;
     this.paused = false;
+    this.pauseButtons = [];
+    this.areaSlot = 0;
+    this.areaPreparedFor = -1;
     this.finishTimer = 0;
     this.timeIndex = 0;
     this.diffIndex = 1;
@@ -358,10 +382,89 @@ export class RoadTestScene extends Phaser.Scene {
         audio.skipSong();
         audio.sfx('uiMove');
       };
+      // Police: chosen on the free-drive menu before the drive starts.
+      this.lawOn = this.police.enabled = this.freeOpts?.cops ?? true;
       this.radioHud = new RadioHud(this, toggleRadio, nextSong);
       kb.on('keydown-O', toggleRadio);
       kb.on('keydown-I', nextSong);
+      if (this.endless) {
+        this.freeM = this.startDistanceM;
+        this.applyStage(false);
+        this.makePauseMenu('SAVE & QUIT');
+        this.zoneBanner.setText(`AREA ${this.stage + 1}: ${this.world.zones[0].env.name.toUpperCase()}`).setVisible(true);
+        this.zoneBannerTime = 3;
+      }
     }
+  }
+
+  /** The pause screen (ESC or the pause button): resume, quit, and the sound switch. */
+  private makePauseMenu(quitLabel: string): void {
+    this.pauseText = this.add.text(480, 190, 'PAUSED', { fontFamily: FONT, resolution: 2, fontSize: '28px', fontStyle: 'bold', color: Colors.white, align: 'center', backgroundColor: '#000000cc', padding: { x: 24, y: 16 }, stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setDepth(60).setVisible(false);
+    const tap = (y: number, label: string, fn: () => void) => {
+      const t = this.add.text(480, y, label, { fontFamily: FONT, resolution: 2, fontSize: '26px', fontStyle: 'bold', color: '#ffd23f', backgroundColor: '#2a2550', padding: { x: 28, y: 10 }, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(61).setVisible(false).setInteractive({ useHandCursor: true });
+      t.on('pointerdown', fn);
+      this.pauseButtons.push(t);
+    };
+    tap(318, 'RESUME', () => this.paused && this.togglePause());
+    tap(372, quitLabel, () => this.paused && this.leave());
+    const mute = new MuteButton(this, 480, 438, 61, 20);
+    mute.text.setVisible(false);
+    this.pauseButtons.push(mute.text);
+  }
+
+  /** Roads free drive can take you to: the ones you have unlocked. */
+  private freeRoads(): Environment[] {
+    const rep = getProfile().reputation;
+    const roads = ENVIRONMENTS.filter((e) => isEnvUnlocked(rep, e.id));
+    return roads.length ? roads : [ENVIRONMENTS[0]];
+  }
+
+  /** Endless free drive: traffic, police and gig pay for how far in you are. */
+  private applyStage(announce: boolean): void {
+    const d = endlessDifficulty(this.stage);
+    const before = { traffic: DIFFICULTIES[this.diffIndex], police: this.police.level.id };
+    this.diffIndex = DIFFICULTIES.indexOf(d.traffic);
+    this.traffic.setDifficulty(DIFFICULTY[d.traffic]);
+    if (this.police.state === 'idle') this.police.setLevel(d.police); // never mid-chase
+    if (this.gigs) this.gigs.payFactor = gigPayFactor(this.stage);
+    if (!announce) return;
+    const news: string[] = [];
+    if (d.traffic !== before.traffic) news.push('MORE TRAFFIC');
+    if (this.lawOn && this.police.level.id !== before.police) news.push(`TOUGHER COPS: ${this.police.level.name.toUpperCase()}`);
+    news.push('BIGGER GIG PAY');
+    this.showPopup(news.join('  -  '), '#ff9a4a');
+  }
+
+  /** Endless free drive: builds the next area once you are halfway through this one, and steps up when you reach it. */
+  private stepEndless(position: number): void {
+    const idx = this.road.findSegment(position).index;
+    const { slot, t } = areaAt(idx);
+    if (slot !== this.areaSlot) {
+      this.areaSlot = slot;
+      this.stage++;
+      this.applyStage(true);
+      this.saveFree();
+    }
+    if (t >= 0.5 && this.areaPreparedFor !== slot) {
+      this.areaPreparedFor = slot;
+      const next = (slot + 1) % AREA_SLOTS;
+      const env = nextEnv(this.freeRoads(), this.world.zones[slot].env);
+      setArea(this.world, this.cfg, next, env, buildArea(this.cfg, env, this.sceneryArt, randomSeed()));
+      this.recolour();
+      // A side-gig gate further on may have been in the rebuilt stretch: put it back.
+      const g = this.gigs?.gig;
+      if (g?.gateM !== undefined) {
+        clearGates(this.world.segments);
+        placeGate(this.world.segments, position, this.cfg.segmentLength, g.gateM - this.freeM, 'gate_checkpoint');
+      }
+    }
+  }
+
+  /** Saves where the endless drive has got to, so it can be continued from the menu. */
+  private saveFree(): void {
+    if (!this.endless) return;
+    getProfile().freeDrive = { stage: this.stage, distanceM: this.freeM, envId: this.world.zones[this.areaSlot].env.id, earned: this.earnedBefore + this.runCash };
+    saveManager.requestSave();
   }
 
   /** Free drive: runs the side gigs and pays for the ones you manage. */
@@ -409,18 +512,7 @@ export class RoadTestScene extends Phaser.Scene {
     this.popup.setY(196);
     this.hint.setVisible(false);
     this.debugHud = false;
-    this.pauseText = this.add.text(480, 200, 'PAUSED\n\nESC OR TAP: RESUME\nQ OR TAP: QUIT', { fontFamily: FONT, resolution: 2, fontSize: '28px', fontStyle: 'bold', color: Colors.white, align: 'center', backgroundColor: '#000000cc', padding: { x: 24, y: 16 }, stroke: '#000000', strokeThickness: 4 }).setOrigin(0.5).setDepth(60).setVisible(false);
-    // Tap targets for the pause menu (for touch screens).
-    const tap = (y: number, label: string, fn: () => void) => {
-      const t = this.add.text(480, y, label, { fontFamily: FONT, resolution: 2, fontSize: '26px', fontStyle: 'bold', color: '#ffd23f', backgroundColor: '#2a2550', padding: { x: 28, y: 10 }, stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5).setDepth(61).setVisible(false).setInteractive({ useHandCursor: true });
-      t.on('pointerdown', fn);
-      this.pauseButtons.push(t);
-    };
-    tap(318, 'RESUME', () => this.paused && this.togglePause());
-    tap(372, 'QUIT', () => this.paused && this.leave());
-    const mute = new MuteButton(this, 480, 438, 61, 20);
-    mute.text.setVisible(false);
-    this.pauseButtons.push(mute.text);
+    this.makePauseMenu('QUIT');
     // Developer shortcuts are off in arcade runs.
     const kb = this.input.keyboard!;
     for (const k of ['T', 'B', 'K', 'N', 'L', 'Y', 'F', 'P', 'R', 'SPACE', ...DIGIT_KEYS]) kb.removeAllListeners(`keydown-${k}`);
@@ -491,6 +583,10 @@ export class RoadTestScene extends Phaser.Scene {
 
   private togglePause(): void {
     this.paused = !this.paused;
+    if (this.paused && this.endless) {
+      const area = this.world.zones[this.areaSlot].env.name.toUpperCase();
+      this.pauseText?.setText(`PAUSED\n\nAREA ${this.stage + 1}: ${area}\n${fmtMiles(this.freeM, 1)} DRIVEN   $${(this.earnedBefore + this.runCash).toLocaleString('en-US')} EARNED`).setFontSize(22);
+    }
     this.driveAudio.setPaused(this.paused);
     this.pauseText?.setVisible(this.paused);
     this.pauseButtons.forEach((b) => b.setVisible(this.paused));
@@ -576,9 +672,18 @@ export class RoadTestScene extends Phaser.Scene {
     this.pickupView?.destroy();
     this.scenery?.destroy();
 
-    this.world = buildWorld(this.cfg, choice.envs, this.sceneryArt, randomSeed()); // a new road every drive
+    let firstEnv = choice.envs[0];
+    if (this.endless) {
+      // Endless free drive: this area, then two more waiting; new areas are built as you go (see stepEndless).
+      firstEnv = choice.envs[0];
+      const pool = this.freeRoads();
+      const second = nextEnv(pool, firstEnv);
+      this.world = buildEndless(this.cfg, [firstEnv, second, nextEnv(pool, second)], this.sceneryArt, randomSeed());
+      this.areaSlot = 0;
+      this.areaPreparedFor = -1;
+    } else this.world = buildWorld(this.cfg, choice.envs, this.sceneryArt, randomSeed()); // a new road every drive
     this.recolour();
-    this.road = new RoadRenderer(this.gfx, this.world.segments, this.cfg, choice.envs[0].palette);
+    this.road = new RoadRenderer(this.gfx, this.world.segments, this.cfg, firstEnv.palette);
     this.model.setTrackLength(this.world.trackLength);
     this.model.state.speedKph = 0;
 
@@ -629,6 +734,7 @@ export class RoadTestScene extends Phaser.Scene {
 
   /** Leaves the drive: the car's damage is kept, so crashes cost money at the garage. */
   private leave(): void {
+    this.saveFree();
     this.saveCarState();
     saveManager.requestSave();
     this.scene.start(this.job ? SceneKeys.Career : this.arcade ? SceneKeys.ArcadeMenu : this.fromGarage ? SceneKeys.Garage : SceneKeys.MainMenu);
@@ -760,7 +866,7 @@ export class RoadTestScene extends Phaser.Scene {
     const input = this.drive.poll();
     if (this.autoThrottle) input.throttle = 1;
     if (input.pause) {
-      if (this.arcade) this.togglePause();
+      if (this.arcade || this.endless) this.togglePause();
       else {
         this.leave();
         return;
@@ -864,6 +970,7 @@ export class RoadTestScene extends Phaser.Scene {
     if (this.arcade && this.rival) this.stepRival(dt, s);
     if (this.arcade) this.stepArcade(dt, s);
     else if (this.gigs) this.stepGigs(dt, s, nearMissesNow, trafficHitsNow + pev.hits.length);
+    if (this.endless) this.stepEndless(s.position);
 
     // Where are we in the world? Near a zone boundary two environments blend.
     const here = blendAt(this.world, seg.index);
@@ -872,7 +979,7 @@ export class RoadTestScene extends Phaser.Scene {
     const timeHere = this.timeFor(envHere);
     if (here.zone !== this.lastZone) {
       if (this.lastZone >= 0) {
-        this.zoneBanner.setText(envHere.name.toUpperCase()).setVisible(true);
+        this.zoneBanner.setText(this.endless ? `AREA ${this.stage + 1}: ${envHere.name.toUpperCase()}` : envHere.name.toUpperCase()).setVisible(true);
         this.zoneBannerTime = 2.5;
       }
       this.lastZone = here.zone;
@@ -908,7 +1015,7 @@ export class RoadTestScene extends Phaser.Scene {
       // Free drive: the radio, or quiet.
       const radio = getSettings().radio;
       audio.playMusic(null, radio ? [RADIO] : []);
-      this.radioHud?.update(radio, audio.songTitle);
+      this.radioHud?.update(radio, audio.songTitle, this.endless ? `AREA ${this.stage + 1}   ${fmtMiles(this.freeM, 1)}` : null);
     }
     this.driveAudio.update(dt, buildDriveFrame({
       speedKph: s.speedKph, position: s.position, playerX: s.playerX, rpm: s.rpm, throttle: s.throttle, brake: s.brake,

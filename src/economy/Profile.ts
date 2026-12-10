@@ -55,6 +55,16 @@ export interface PlayerProfile {
   streak: number;
   /** Which daily jobs are on the board. */
   daily: DailyState | null;
+  /** The endless free drive in progress (to continue it), or null. */
+  freeDrive: FreeDriveState | null;
+}
+
+/** Where a free drive got to: how many areas in, how far, which area it was in, and the cash it has made. */
+export interface FreeDriveState {
+  stage: number;
+  distanceM: number;
+  envId: string;
+  earned: number;
 }
 
 export type Result = { ok: true } | { ok: false; reason: string };
@@ -72,7 +82,14 @@ export function createProfile(): PlayerProfile {
     completedJobs: {},
     streak: 0,
     daily: null,
+    freeDrive: null,
   };
+}
+
+function readFreeDrive(v: unknown): FreeDriveState | null {
+  const o = v as Partial<FreeDriveState> | null | undefined;
+  if (!o || typeof o.envId !== 'string' || typeof o.stage !== 'number' || typeof o.distanceM !== 'number') return null;
+  return { stage: Math.max(0, Math.min(1000, Math.floor(o.stage))), distanceM: Math.max(0, Math.min(1e9, o.distanceM)), envId: o.envId, earned: typeof o.earned === 'number' ? Math.max(0, Math.min(1e9, Math.floor(o.earned))) : 0 };
 }
 
 function readDaily(v: unknown): DailyState | null {
@@ -305,5 +322,6 @@ export function deserializeProfile(text: string | null | undefined): PlayerProfi
     completedJobs,
     streak: Math.floor(num(r.streak, 0, 0, 1e6)),
     daily: readDaily(r.daily),
+    freeDrive: readFreeDrive(r.freeDrive),
   };
 }

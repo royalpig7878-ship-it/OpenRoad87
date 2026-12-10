@@ -52,6 +52,9 @@ export class FreeGigs {
   private last: GigKind | null = null;
 
   /** `rank`: 0 (rookie) .. 4 (legend): better drivers get faster traps and bigger pay. */
+  /** Pay multiplier (endless free drive pays more the farther you get). */
+  payFactor = 1;
+
   constructor(private rand: () => number = Math.random, private rank = 0) {
     this.wait = this.between(FIRST_WAIT);
   }
@@ -61,7 +64,7 @@ export class FreeGigs {
   }
 
   private pay(kind: GigKind): number {
-    return Math.round((BASE_PAY[kind] * (1 + 0.5 * this.rank)) / 10) * 10;
+    return Math.round((BASE_PAY[kind] * (1 + 0.5 * this.rank) * this.payFactor) / 10) * 10;
   }
 
   private offer(f: GigFrame): Gig {

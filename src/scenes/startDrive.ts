@@ -9,6 +9,8 @@ export interface DriveOptions {
   /** A career job (its rules replace `challengeId`). */
   jobId?: string;
   envId?: string;
+  /** Endless free drive (continues the saved drive in the profile), with or without police. */
+  free?: { cops: boolean };
 }
 
 /**

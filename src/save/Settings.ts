@@ -19,9 +19,11 @@ export interface GameSettings {
   transmission: 'auto' | 'manual';
   /** Free-drive radio (plays all the songs, shuffled). */
   radio: boolean;
+  /** Free drive: police patrols and speed traps on or off. */
+  freeCops: boolean;
 }
 
-export const DEFAULT_SETTINGS: GameSettings = { steerMode: 'buttons', touchControls: 'auto', touchOpacity: 0.5, quality: 'auto', masterVolume: 0.8, musicVolume: 0.6, sfxVolume: 0.9, muted: false, pixelScaling: 'even', transmission: 'auto', radio: true };
+export const DEFAULT_SETTINGS: GameSettings = { steerMode: 'buttons', touchControls: 'auto', touchOpacity: 0.5, quality: 'auto', masterVolume: 0.8, musicVolume: 0.6, sfxVolume: 0.9, muted: false, pixelScaling: 'even', transmission: 'auto', radio: true, freeCops: true };
 
 /** Reads settings defensively: anything missing or invalid falls back to its default. */
 export function parseSettings(text: string | null | undefined): GameSettings {
@@ -47,6 +49,7 @@ export function parseSettings(text: string | null | undefined): GameSettings {
   if (r.pixelScaling === 'even' || r.pixelScaling === 'original') out.pixelScaling = r.pixelScaling;
   if (r.transmission === 'auto' || r.transmission === 'manual') out.transmission = r.transmission;
   if (typeof r.radio === 'boolean') out.radio = r.radio;
+  if (typeof r.freeCops === 'boolean') out.freeCops = r.freeCops;
   return out;
 }
 

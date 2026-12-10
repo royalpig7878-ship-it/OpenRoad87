@@ -9,6 +9,9 @@ import { COVER_EDGE, drawGrass, drawGrid, drawSandDetail, shadeColor } from '../
 import { wetColor } from '../src/road/WetRoad';
 import { DEFAULT_ROAD_CONFIG } from '../src/road/TestTrack';
 import { Rng } from '../src/traffic/Rng';
+import { TrackBuilder } from '../src/road/TrackBuilder';
+import { randomRoad } from '../src/road/RandomRoad';
+import { AREA_SEGMENTS, AREA_SLOTS, buildArea, buildEndless, endlessDifficulty, nextEnv, setArea } from '../src/road/environments/EndlessRoad';
 import { DynamicWeather, WEATHER_KINDS, WeatherKind } from '../src/systems/DynamicWeather';
 import { WiperMotor, wiped, wiperReaches } from '../src/UI/Wipers';
 import { lerpWeather, weatherForTime } from '../src/road/WeatherRenderer';
@@ -275,6 +278,46 @@ console.log('--- curve signs ---');
     }
   }
   check('curve signs point the way the road bends', signs > 50 && wrong === 0, `${signs} signs, ${wrong} wrong`);
+}
+
+console.log('--- endless free-drive road ---');
+{
+  // Every area is exactly the same length and starts and ends level, so any area can follow any other.
+  let wrongLength = 0, notLevel = 0, overshoot = 0, worst = 0;
+  for (const env of ENVIRONMENTS) {
+    for (let seed = 1; seed <= 12; seed++) {
+      const raw = new TrackBuilder(cfg);
+      randomRoad(raw, env.road, new Rng(seed * 31), AREA_SEGMENTS - 700);
+      if (raw.segments.length > AREA_SEGMENTS) overshoot++;
+      const t0 = performance.now();
+      const area = buildArea(cfg, env, art, seed * 31);
+      worst = Math.max(worst, performance.now() - t0);
+      if (area.length !== AREA_SEGMENTS) wrongLength++;
+      if (area[0].p1.world.y !== 0 || area[area.length - 1].p2.world.y !== 0) notLevel++;
+    }
+  }
+  check('endless: every area is exactly one area long', wrongLength === 0 && overshoot === 0, `${wrongLength} wrong, ${overshoot} too long before padding`);
+  check('endless: every area starts and ends level', notLevel === 0);
+  check('endless: building an area is quick (no long stutter)', worst < 120, `${worst.toFixed(0)} ms worst`);
+
+  // Swapping areas: the road stays continuous (heights join, numbering and distances line up).
+  const pool = ENVIRONMENTS.slice(0, 4);
+  const w = buildEndless(cfg, pool, art, 5);
+  setArea(w, cfg, 1, pool[3], buildArea(cfg, pool[3], art, 99));
+  let joins = true;
+  for (let i = 0; i < w.segments.length; i++) {
+    const s = w.segments[i], next = w.segments[(i + 1) % w.segments.length];
+    if (s.index !== i || s.p1.world.z !== i * cfg.segmentLength || Math.abs(s.p2.world.y - next.p1.world.y) > 1e-6) { joins = false; break; }
+  }
+  check('endless: a rebuilt area joins the road seamlessly', joins && w.zones[1].env === pool[3] && w.trackLength === AREA_SEGMENTS * AREA_SLOTS * cfg.segmentLength);
+  check('endless: blending works across rebuilt areas', blendAt(w, AREA_SEGMENTS + 5).neighbour === 0 && blendAt(w, 2 * AREA_SEGMENTS - 3).neighbour === 2);
+
+  const seen = new Set<string>();
+  let env = pool[0], repeats = 0;
+  for (let i = 0; i < 200; i++) { const n = nextEnv(pool, env); if (n.id === env.id) repeats++; seen.add(n.id); env = n; }
+  check('endless: the next area is never the same as this one, and all areas come up', repeats === 0 && seen.size === pool.length);
+  const d = [0, 1, 3, 6, 20].map(endlessDifficulty);
+  check('endless: it gets harder the farther you go', d[0].traffic === 'easy' && d[4].traffic === 'extreme' && d[0].police === 1 && d[4].police === 4 && d.every((x, i) => i === 0 || x.police >= d[i - 1].police));
 }
 
 console.log(failures === 0 ? '\nALL WORLD CHECKS PASSED' : `\n${failures} WORLD CHECK(S) FAILED`);
