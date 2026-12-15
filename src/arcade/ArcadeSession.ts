@@ -8,6 +8,8 @@ export const PURSUIT_START_KPH = 120;
 export const PURSUIT_START_S = 10;
 /** High-speed challenges: the meter only starts draining once the player has reached the speed, or after this long. */
 export const SPEED_GRACE_S = 25;
+/** Seconds of meter regained per second above the speed. */
+export const SPEED_REFILL = 1;
 
 /** What the drive scene reports to the session each frame (cumulative counters). */
 export interface ArcadeFrame {
@@ -215,7 +217,8 @@ export class ArcadeSession {
     if (this.def.speed && !this.speedArmed && (f.speedKph >= this.def.speed.minKph || this.elapsed >= SPEED_GRACE_S)) this.speedArmed = true;
     if (this.def.speed && this.speedArmed) {
       const slow = f.speedKph < this.def.speed.minKph;
-      this.speedMeter = Math.min(this.def.speed.meterS, Math.max(0, this.speedMeter + (slow ? -dt : dt * 0.5)));
+      // Refills as fast as it drains (it was half as fast, so after one crash the meter ran out before the car was back up to speed).
+      this.speedMeter = Math.min(this.def.speed.meterS, Math.max(0, this.speedMeter + (slow ? -dt : dt * SPEED_REFILL)));
       if (this.speedMeter < 2.5 && slow) ev.warning = true;
       if (this.speedMeter <= 0) {
         this.finish('speed_lost', true, ev); // the run simply ends; the score is what you earned

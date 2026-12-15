@@ -12,6 +12,7 @@ import { VEHICLES, getVehicle } from '../src/vehicles/VehicleRoster';
 import { applyUpgrades, MAX_HANDLING } from '../src/economy/VehicleTuning';
 import { MAX_UPGRADE_LEVEL, UPGRADE_KEYS, UpgradeKey, noUpgrades, repairCost, upgradeCost } from '../src/economy/UpgradeData';
 import {
+  EMERGENCY_REPAIR_DAMAGE,
   PROFILE_VERSION, STARTING_MONEY, addMoney, buyUpgrade, buyVehicle, createProfile, deserializeProfile, effectiveSpec,
   fullRepairCost, nextUpgradeCost, owns, repair, selectVehicle, serializeProfile, setDamage,
   EMERGENCY_FUEL, FUEL_PRICE_PER_LITRE, fuelLevel, gasUp, gasUpCost, setFuel,
@@ -138,6 +139,19 @@ console.log('--- damage and repair ---');
   check('with little money you can still repair some damage', part.ok && p.vehicles.vortex_gt.damage < 80 && p.vehicles.vortex_gt.damage > 0 && p.money < 500, `(damage now ${p.vehicles.vortex_gt.damage})`);
   p.money = 0;
   check('with no money you cannot repair', !repair(p, 'vortex_gt').ok);
+  // Broke with a car too damaged to take a job: the garage patches it up for free, so you are never locked out.
+  {
+    const q = createProfile();
+    q.money = 0;
+    setDamage(q, 'vortex_gt', 95);
+    const r = repair(q, 'vortex_gt');
+    const pizza = JOBS.find((j) => j.id === 'pizza')!;
+    check('broke with a wrecked car: free emergency patch-up, and jobs open again', r.ok && r.free === true && q.vehicles.vortex_gt.damage === EMERGENCY_REPAIR_DAMAGE && jobStatus(pizza, 0, getVehicle('vortex_gt'), q.vehicles.vortex_gt.damage).state === 'available');
+    q.money = 300;
+    setDamage(q, 'vortex_gt', 85);
+    const r2 = repair(q, 'vortex_gt');
+    check('with enough money to get under the limit you pay as usual (no free patch-up), and never more than you have', r2.ok && !r2.free && q.vehicles.vortex_gt.damage < 75 && q.money < 300 && q.money >= 0, `(damage ${q.vehicles.vortex_gt.damage}, $${q.money} left)`);
+  }
   // Damage carried into the model hurts performance.
   const dmgModel = new DrivingModel(getVehicle('vortex_gt'), edges, 1e9, undefined, 80);
   const clean = new DrivingModel(getVehicle('vortex_gt'), edges, 1e9);

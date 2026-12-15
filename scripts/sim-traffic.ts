@@ -267,6 +267,26 @@ console.log('--- weaving: cutting in ahead of cars behind you ---');
   };
   check('cutting in a few metres ahead of a same-speed car in the mirror is not a crash', cutIn(3, 100) === 0);
   check('cutting in ahead of a faster car in the mirror: it brakes for you', cutIn(6, 140) === 0 && cutIn(2, 130) === 0);
+  // Coming up behind a slow vehicle in your lane: how far ahead of you is its back (the part you see, drawn at its z)
+  // when it counts as a crash? A semi used to hit about 7 m earlier than a car.
+  const hitDistance = (typeIdx: number) => {
+    const m = make(22, { ...DIFFICULTY.easy, density: 0.01 });
+    m.cars.forEach((c) => (c.active = false));
+    const car = m.cars[0];
+    const p: PlayerSample = { position: 50000, playerX: m.laneX(1), speedKph: 100 };
+    car.active = true; car.type = TRAFFIC_TYPES[typeIdx]; car.x = car.targetX = m.laneX(1);
+    car.z = p.position + 40 * UNITS_PER_METRE; car.speedKph = car.cruiseKph = 40; car.laneCooldown = 999; car.prevRel = m.rel(car.z, p.position);
+    for (let t = 0; t < 6; t += DT) {
+      p.position += p.speedKph * WORLD_UNITS_PER_KPH * DT;
+      car.speedKph = 40; car.x = car.targetX = m.laneX(1);
+      if (m.update(DT, p).hits.length) return m.rel(car.z, p.position) / UNITS_PER_METRE;
+      m.cars.forEach((c) => { if (c !== car) c.active = false; });
+    }
+    return -1;
+  };
+  const carHit = hitDistance(TRAFFIC_TYPES.findIndex((ty) => ty.id === 'sedan'));
+  const semiHit = hitDistance(TRAFFIC_TYPES.findIndex((ty) => ty.id === 'semi_truck'));
+  check('behind a semi: the crash comes when you reach its back, same as a car', carHit > 0 && semiHit > 0 && Math.abs(semiHit - carHit) < 0.6, `car ${carHit.toFixed(1)} m, semi ${semiHit.toFixed(1)} m from you to its back`);
   check('even a semi in the mirror lets you in', cutIn(3, 120, TRAFFIC_TYPES.findIndex((ty) => ty.name === 'Semi Truck')) === 0);
   check('a car just level with your back bumper does not count: you can pull in ahead of it', cutIn(-1, 100) === 0);
   check('swerving into a car right beside you is still a crash', cutIn(-3, 100) > 0);

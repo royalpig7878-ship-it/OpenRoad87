@@ -212,19 +212,51 @@ console.log('--- pursuit tactics ---');
 
 console.log('--- collisions with police ---');
 {
-  const m = make(1, 17);
-  const p: PlayerSample = { position: 1000, playerX: 0, speedKph: 40 };
-  m.startPursuit(p);
-  let hits = 0;
-  for (let t = 0; t < 30 && hits === 0; t += DT) {
-    p.position += p.speedKph * WORLD_UNITS_PER_KPH * DT;
-    // Don't let the bust end the test first.
-    const ev = m.update(DT, p);
-    hits += ev.hits.length;
-    if (m.state !== 'pursuit') break;
-    m.bust = 0;
+  // Stopped in the road with a chase on: the cruisers pull up behind you and do not ram you (no crashes).
+  for (const level of [1, 4]) {
+    const m = make(level, 17);
+    const p: PlayerSample = { position: 1000, playerX: 0, speedKph: 0 };
+    m.startPursuit({ ...p, speedKph: 120 });
+    let hits = 0, closest = Infinity;
+    for (let t = 0; t < 30; t += DT) {
+      const ev = m.update(DT, p);
+      hits += ev.hits.length;
+      for (const u of m.activeUnits) if (u.mode !== 'parked') closest = Math.min(closest, Math.abs(m.rel(u.z, p.position)));
+      if (m.state !== 'pursuit') break;
+      m.bust = 0; // keep the chase going
+    }
+    check(`stopped in a chase: level ${level} cruisers pull up behind you without ramming you`, hits === 0 && closest < 2200, `${hits} hits, closest ${(closest / UNITS_PER_METRE).toFixed(1)} m`);
   }
-  check('a cruiser running into a slow player is reported as a hit', hits > 0);
+  // Slowing down hard in front of a chasing cruiser: still no ram.
+  {
+    const m = make(2, 9);
+    const p: PlayerSample = { position: 1000, playerX: 0, speedKph: 150 };
+    m.startPursuit(p);
+    let hits = 0;
+    for (let t = 0; t < 40; t += DT) {
+      p.speedKph = t < 15 ? 150 : Math.max(0, 150 - (t - 15) * 30);
+      p.position += p.speedKph * WORLD_UNITS_PER_KPH * DT;
+      hits += m.update(DT, p).hits.length;
+      if (m.state !== 'pursuit') break;
+      m.bust = 0;
+    }
+    check('braking hard with a cruiser on your tail is not a crash for you', hits === 0, `${hits} hits`);
+  }
+  // You running into the back of a cruiser is still your crash.
+  {
+    const m = make(1, 3);
+    const p: PlayerSample = { position: 1000, playerX: 0, speedKph: 100 };
+    m.startPursuit(p);
+    const u = m.activeUnits.find((x) => x.mode !== 'parked')!;
+    u.z = p.position + 1000; u.x = u.targetX = 0; u.speedKph = 30;
+    let hits = 0;
+    for (let t = 0; t < 2 && hits === 0; t += DT) {
+      p.position += p.speedKph * WORLD_UNITS_PER_KPH * DT;
+      u.speedKph = 30; u.x = u.targetX = 0;
+      hits += m.update(DT, p).hits.length;
+    }
+    check('rear-ending a cruiser yourself is still a crash', hits > 0);
+  }
 }
 
 console.log('--- mirror, cooldown, toggle ---');
@@ -322,6 +354,29 @@ console.log('--- free drive: a fairer chase ---');
   };
   const wb = weave(false), wa = weave(true);
   check('free drive: weaving through traffic you get away more often', wa > wb && wa >= 16, `before ${wb}/20, after ${wa}/20`);
+  // Later areas send tougher cops. Before, from level 2 they were faster than the starter car, so you could not get away.
+  // Now in free drive they top out a little under your car (86% .. 92%): busy traffic (slowed to 93 mph for 2 s of every 6).
+  const later = (level: number, capped: boolean) => {
+    let n = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const m = make(level, seed); m.fairEscape = true; if (capped) m.playerTopKph = 215;
+      m.startPursuit({ position: 1000, playerX: 0, speedKph: 215 });
+      const r = run(m, 180, 215, 0, (p, tt, mm) => { noCops(p, tt, mm); p.speedKph = tt % 6 < 2 ? 150 : 215; });
+      if (r.result?.outcome === 'escaped') n++;
+    }
+    return n;
+  };
+  for (const level of [2, 3]) {
+    const b = later(level, false), a = later(level, true);
+    check(`free drive: starter car can get away from level ${level} cops in later areas`, a >= 16, `before ${b}/20, after ${a}/20`);
+  }
+  {
+    const m = make(4, 1); m.fairEscape = true; m.playerTopKph = 215;
+    m.startPursuit({ position: 1000, playerX: 0, speedKph: 215 });
+    let fastest = 0;
+    run(m, 60, 215, 0, (p, tt, mm) => { mm.bust = 0; noCops(p, tt, mm); for (const u of mm.activeUnits) fastest = Math.max(fastest, u.speedKph); });
+    check('free drive: even level 4 cops never go faster than your car', fastest < 215, `fastest cruiser ${(fastest / 1.609).toFixed(0)} mph, your car 134 mph`);
+  }
 }
 
 console.log(failures === 0 ? '\nALL POLICE CHECKS PASSED' : `\n${failures} POLICE CHECK(S) FAILED`);

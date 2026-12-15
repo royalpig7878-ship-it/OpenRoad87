@@ -983,6 +983,7 @@ export class RoadTestScene extends Phaser.Scene {
     // Police: speeding or crashing where a cop can see you builds heat; patrols, speed traps and pursuits run here.
     const here0 = blendAt(this.world, seg.index);
     this.police.setSpeedLimit(mphToKph(this.world.zones[here0.zone].env.speedLimitMph));
+    this.police.playerTopKph = this.model.topSpeedKph;
     const pev = this.police.update(dt, player, { trafficHits: trafficHitsNow, barrierHits: s.events.includes('barrier_hit') || s.events.includes('scenery_hit') ? 1 : 0, nearMisses: nearMissesNow });
     for (const hit of pev.hits) {
       this.model.applyTrafficHit(hit);

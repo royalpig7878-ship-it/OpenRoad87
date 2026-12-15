@@ -77,6 +77,11 @@ const EVADE_NEEDED = 7; // seconds out of reach to escape
 const ESCALATE_EVERY = 25; // seconds between reinforcements / difficulty steps
 const END_SCREEN_TIME = 4;
 const COOLDOWN_AFTER = 12;
+/** How close a chasing cruiser follows you, centre to centre (world units): outside the crash zone (about 1260), inside arrest reach (2200+). */
+const TAIL_GAP = 1700;
+/** Free drive: cruiser top speed as a share of your car's: 0.84 + 0.02 per level (86% .. 92%). */
+const FAIR_TOP_SHARE = 0.84;
+const FAIR_TOP_PER_LEVEL = 0.02;
 /** A cop sees you this far ahead of it (about 105 m) and this far after you pass it (about 30 m). */
 export const SIGHT_AHEAD = 40000;
 export const SIGHT_BEHIND = 11000;
@@ -109,6 +114,12 @@ export class PoliceManager {
   stage = 1;
   /** Free drive: a fairer chase. Backup arrives beyond escape range, and the early police levels need less time out of reach. */
   fairEscape = false;
+  /**
+   * Free drive: the top speed of the car you are driving (km/h; 0 = unknown). The cruisers' top speed is kept a little
+   * under it (86% at level 1 up to 92% at level 4), so a clean flat-out run always pulls away and traffic decides the chase.
+   * Before, from level 2 the cruisers were faster than the starter car and an escape was close to impossible.
+   */
+  playerTopKph = 0;
   pursuitTime = 0;
   score = 0;
   speedLimitKph = 120;
@@ -286,6 +297,14 @@ export class PoliceManager {
       if (u.hitCooldown <= 0 && Math.abs(rel) < half && Math.abs(dx) < LATERAL_HIT + 0.04) {
         const closing = player.speedKph - u.speedKph;
         const rearEnd = rel > 0;
+        // A cruiser running into you (it is the faster one, from behind or the side) is its fault: it brakes hard and backs off, and your car
+        // takes no damage (it used to ram a stopped car again and again).
+        if (!rearEnd || closing <= 0) {
+          u.speedKph = Math.max(0, Math.min(u.speedKph, player.speedKph - 15));
+          u.hitCooldown = 1.2;
+          u.prevRel = rel;
+          continue;
+        }
         const side: -1 | 1 = dx < 0 ? -1 : 1;
         ev.hits.push({ unit: u, impactKph: Math.max(8, Math.abs(closing) + (rearEnd ? 0 : 5)), rearEnd, side, carSpeedKph: u.speedKph });
         u.hitCooldown = 1.2;
@@ -403,7 +422,7 @@ export class PoliceManager {
     if (patrol) this.pullOut(patrol);
     else {
       const u = this.free();
-      if (u) this.place(u, player.position - this.rng.range(9000, 13000), this.laneIndex(player.playerX), Math.min(this.level.topKph, player.speedKph + 15), 'chase', true);
+      if (u) this.place(u, player.position - this.rng.range(9000, 13000), this.laneIndex(player.playerX), Math.min(this.topSpeed(), player.speedKph + 15), 'chase', true);
     }
     // Leftover patrol cars leave; speed traps stay parked (and can join in when you pass them).
     for (const u of this.units) if (u.active && u.mode === 'patrol') u.active = false;
@@ -479,7 +498,9 @@ export class PoliceManager {
   }
 
   private topSpeed(): number {
-    return this.level.topKph + (this.stage - 1) * (this.fairEscape ? 4 : 8); // free drive: they speed up half as much
+    const top = this.level.topKph + (this.stage - 1) * (this.fairEscape ? 4 : 8); // free drive: they speed up half as much
+    if (!this.fairEscape || this.playerTopKph <= 0) return top;
+    return Math.min(top, this.playerTopKph * (FAIR_TOP_SHARE + FAIR_TOP_PER_LEVEL * this.level.id));
   }
 
   private endPursuit(outcome: 'busted' | 'escaped', ev: PoliceEvents): void {
@@ -541,6 +562,8 @@ export class PoliceManager {
           // Overtake in a neighbouring lane that is free.
           const options = [pLane - 1, pLane + 1].filter((l) => l >= 0 && l < this.opts.lanes && this.laneClear(u, l, player));
           if (options.length && Math.abs(u.x - this.laneX(pLane)) < 0.3) targetX = this.laneX(options[this.rng.int(options.length)]);
+          // Still in your lane right behind you: wait for the lane change instead of driving through your car.
+          if (gap > 0 && gap < 3500 && Math.abs(u.x - player.playerX) < 0.45) desired = Math.min(desired, gap < TAIL_GAP ? Math.max(0, player.speedKph - 12) : player.speedKph);
           if (rel > 2800) u.phase = 'cut';
         } else {
           // Pull into the player's lane and brake: the player has to swerve.
@@ -554,10 +577,11 @@ export class PoliceManager {
         }
       } else {
         // Chase: close the gap, then sit just behind the player.
+        // Tail you just off your bumper: close enough to bust you, never so close that they run into you when you stop.
         if (rel > 0) desired = player.speedKph * 0.9; // overshot: drop back
-        else if (gap < 1000) desired = player.speedKph;
-        else if (gap < 2000) desired = player.speedKph + 3;
-        else desired = player.speedKph + 8 + Math.min(gap, 20000) * 0.004;
+        else if (gap < TAIL_GAP) desired = Math.max(0, player.speedKph - 12);
+        else if (gap < 2000) desired = player.speedKph;
+        else desired = player.speedKph + (this.fairEscape ? 4 + Math.min(gap, 20000) * 0.002 : 8 + Math.min(gap, 20000) * 0.004);
         desired = Math.min(top, desired);
         targetX = this.laneX(pLane);
         if (L.blockChance > 0 && u.blockCooldown <= 0 && gap > 1500 && gap < 6500 && this.rng.next() < L.blockChance * dt && this.activeCount >= 1) {

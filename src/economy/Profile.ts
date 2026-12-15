@@ -180,6 +180,13 @@ export function gasUp(p: PlayerProfile, id: string): Result & { free?: boolean }
   return OK;
 }
 
+/**
+ * Broke, with a car too damaged to take a job (75% or more, see MAX_START_DAMAGE in Career), the garage patches it
+ * down to this much damage for free, like the emergency fuel, so a player is never locked out of jobs.
+ */
+export const EMERGENCY_REPAIR_DAMAGE = 60;
+const JOB_DAMAGE_LIMIT = 75;
+
 /** Cost to fully repair a vehicle's damage. */
 export function fullRepairCost(p: PlayerProfile, id: string): number {
   const owned = p.vehicles[id];
@@ -190,7 +197,7 @@ export function fullRepairCost(p: PlayerProfile, id: string): number {
  * Repairs a vehicle. With a limited budget it repairs as much as the money covers (partial repair),
  * so a poor player is never locked out of fixing at least some damage.
  */
-export function repair(p: PlayerProfile, id: string): Result {
+export function repair(p: PlayerProfile, id: string): Result & { free?: boolean } {
   const owned = p.vehicles[id];
   if (!owned) return fail('YOU DO NOT OWN THIS CAR');
   if (owned.damage <= 0) return fail('NO DAMAGE');
@@ -202,7 +209,15 @@ export function repair(p: PlayerProfile, id: string): Result {
     return OK;
   }
   const perPercent = repairCost(price, 1) || 10;
-  const percent = Math.floor(p.money / perPercent);
+  let percent = Math.min(Math.ceil(owned.damage), Math.floor(p.money / perPercent));
+  // The per-percent price is rounded to $10, so check the real bill: a part repair never costs more than you have.
+  while (percent > 0 && repairCost(price, percent) > p.money) percent--;
+  if (owned.damage - percent >= JOB_DAMAGE_LIMIT) {
+    // What the money covers would still leave the car unable to work: patch it up on the house.
+    p.money = 0;
+    owned.damage = EMERGENCY_REPAIR_DAMAGE;
+    return { ok: true, free: true };
+  }
   if (percent <= 0) return fail('NOT ENOUGH MONEY');
   p.money -= repairCost(price, percent);
   owned.damage = Math.max(0, owned.damage - percent);

@@ -168,7 +168,7 @@ export class GarageScene extends Phaser.Scene {
         const before = p.money;
         const r = repair(p, id);
         audio.sfx(r.ok ? 'cash' : 'uiError');
-        this.flashMessage(r.ok ? `REPAIRED (-${money(before - p.money)})` : r.reason);
+        this.flashMessage(!r.ok ? r.reason : r.free ? 'EMERGENCY PATCH-UP - ON THE HOUSE' : `REPAIRED (-${money(before - p.money)})`);
       }
     }
     this.redraw();

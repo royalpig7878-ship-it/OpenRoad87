@@ -156,6 +156,11 @@ export class DrivingModel {
     };
   }
 
+  /** Top speed of the car being driven (km/h). */
+  get topSpeedKph(): number {
+    return this.spec.topSpeedKph;
+  }
+
   get vehicle(): VehicleSpec {
     return this.spec;
   }

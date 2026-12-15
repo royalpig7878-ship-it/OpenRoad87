@@ -99,6 +99,10 @@ export const LENGTH_HIT = 0.72;
  * Its nose has to be well up beside your back seat before it counts (about half of the combined length).
  */
 export const REAR_HIT = 0.5;
+/** Half-length of the part of a vehicle you can crash into: car-sized (2.4 m), however long it really is. */
+export const VISIBLE_HALF_LENGTH = 2.4 * UNITS_PER_METRE;
+/** A car hurrying to break up a wall of traffic never goes faster than this (km/h, about 100 mph). */
+const HURRY_TOP_KPH = 160;
 /** A car behind you brakes for you once you are this far (road half-widths) into its lane, well before it would hit. */
 const YIELD_LATERAL = 0.62;
 /** The player's back bumper, measured back from the driver (world units). */
@@ -328,7 +332,7 @@ export class TrafficManager {
     consider(player.position, player.playerX, player.speedKph, (PLAYER_LENGTH_M * UNITS_PER_METRE) / 2);
 
     const hurry = c.hurry ?? 0;
-    let target = hurry > 0 ? c.cruiseKph + WALL_HURRY_KPH : hurry < 0 ? c.cruiseKph * WALL_EASE : c.cruiseKph;
+    let target = hurry > 0 ? Math.min(c.cruiseKph + WALL_HURRY_KPH, HURRY_TOP_KPH) : hurry < 0 ? c.cruiseKph * WALL_EASE : c.cruiseKph;
     if (hurry !== 0) c.hurry = Math.sign(hurry) * Math.max(0, Math.abs(hurry) - dt);
     const blocked = aheadDist < followDist;
     if (blocked) {
@@ -410,7 +414,10 @@ export class TrafficManager {
   private interact(c: TrafficCar, rel: number, player: PlayerSample, events: TrafficEvents): void {
     const dx = c.x - player.playerX;
     const adx = Math.abs(dx);
-    const reach = this.halfLengthUnits(c) + (PLAYER_LENGTH_M * UNITS_PER_METRE) / 2; // centre distance where bumpers touch
+    // Where bumpers touch. A vehicle is drawn as its back, standing at its middle, so a long one (a 15 m semi) has most
+    // of its length out of sight in front of the back you see. Measured from that back, long vehicles counted as hit
+    // about 7 m before you reached it; the crash box now uses a car-sized length around the back you see.
+    const reach = Math.min(this.halfLengthUnits(c), VISIBLE_HALF_LENGTH) + (PLAYER_LENGTH_M * UNITS_PER_METRE) / 2;
     const half = reach * (rel > 0 ? LENGTH_HIT : REAR_HIT);
     const closing = player.speedKph - c.speedKph;
 
@@ -429,7 +436,7 @@ export class TrafficManager {
       this.stats.hits++;
       c.hitCooldown = 1.5;
       // The car is shoved along and sideways, and brakes if it was hit from behind.
-      if (rearEnd) c.speedKph += Math.min(25, Math.max(0, closing) * 0.25);
+      if (rearEnd) c.speedKph = Math.min(c.speedKph + Math.min(25, Math.max(0, closing) * 0.25), Math.max(c.speedKph, player.speedKph)); // never pushed faster than you
       else c.speedKph = Math.max(0, Math.min(c.speedKph, player.speedKph * 0.9));
       // It keeps its own lane and drifts back into it (re-picking a lane here could shove it into an occupied one).
       const ownLane = this.laneX(this.laneIndex(c.targetX));

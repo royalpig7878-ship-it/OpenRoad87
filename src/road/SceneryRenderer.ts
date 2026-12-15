@@ -48,9 +48,14 @@ const NO_RAIL: number[] = [];
 const LIT_ART = new Set(['road_lamppost', 'road_toll_booth', 'night_building', 'night_warehouse', 'night_billboard']);
 const LIT_TINT = 0xb4b8d4;
 const NEON_BRIDGE_TINT = 0x6a4c9c;
-/** Objects further than this many segments ahead are not clipped by rails (see update). */
-const RAIL_CLIP_SEGMENTS = 60;
-const RAIL_CLIP_FADE = 20;
+/**
+ * Objects further than this many segments ahead are not clipped by rails (see update). It was 60 (about 100 ft), so
+ * rocks just beyond that were painted over the guardrail in front of them; now about 280 ft, fading out over 40.
+ */
+const RAIL_CLIP_SEGMENTS = 140;
+const RAIL_CLIP_FADE = 40;
+/** Far away the rail cut moved back and forth by a pixel as the road scrolled: changes smaller than this are ignored. */
+const RAIL_CUT_STEADY_PX = 1.5;
 
 /**
  * Highest point (smallest screen y) of the rail in front of a sprite standing at segment `n` (counted from the
@@ -88,6 +93,8 @@ export class SceneryRenderer {
   private sprites: Phaser.GameObjects.Image[] = [];
   /** Reused per frame: [x, top, groundY, n, ...] of the rails on each side, near to far (no per-frame garbage). */
   private railL: number[] = [];
+  /** Last rail cut (pixels hidden from the bottom) of each object, to keep far cuts steady. */
+  private railCut = new WeakMap<object, number>();
   private railR: number[] = [];
   private tint = 0xffffff;
   private night = false;
@@ -248,9 +255,14 @@ export class SceneryRenderer {
         // Near the horizon the rail is only a few pixels tall and screen rows round off, so clipping there flickered
         // more than it helped: only objects within RAIL_CLIP_SEGMENTS are cut by rails in front of them.
         // The cut fades in over RAIL_CLIP_FADE segments so an object does not pop as it comes into range.
+        // The whole width counts (it was the middle 80%, so a rock's sides showed on top of the rail).
         if (rail.length && n < RAIL_CLIP_SEGMENTS) {
-          const ry = railClip(rail, x - half * 0.8, x + half * 0.8, n, p.y);
-          if (ry < p.y) clipY = Math.min(clipY, p.y - (p.y - ry) * Math.min(1, (RAIL_CLIP_SEGMENTS - n) / RAIL_CLIP_FADE));
+          const ry = railClip(rail, x - half, x + half, n, p.y);
+          let cut = ry < p.y ? (p.y - ry) * Math.min(1, (RAIL_CLIP_SEGMENTS - n) / RAIL_CLIP_FADE) : 0;
+          const last = this.railCut.get(item);
+          if (last !== undefined && Math.abs(cut - last) < RAIL_CUT_STEADY_PX) cut = last;
+          this.railCut.set(item, cut);
+          if (cut > 0) clipY = Math.min(clipY, p.y - cut);
         }
         const rows = art.h + (clipY - p.y) / k; // art rows above the clip line
         if (rows <= 0) continue;
