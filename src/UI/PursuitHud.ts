@@ -35,6 +35,9 @@ export class PursuitHud {
       .setVisible(false);
   }
 
+  /** Driving school: the result card shows no money (nothing is paid or fined there). */
+  school = false;
+
   update(dt: number, police: PoliceManager, playerSpeedKph: number, nearestBehind: number): void {
     this.clock += dt;
     const g = this.gfx;
@@ -85,10 +88,12 @@ export class PursuitHud {
       } else if (police.lastResult) {
         const r = police.lastResult;
         const busted = r.outcome === 'busted';
-        cardText = (busted
-          ? [`BUSTED  -$${r.fine}`, `REP ${r.reputation}`]
-          : [`ESCAPED!  +$${r.cash}`, `REP +${r.reputation}`]
-        ).join('\n');
+        cardText = this.school
+          ? busted ? 'BUSTED' : 'ESCAPED!'
+          : (busted
+            ? [`BUSTED  -$${r.fine}`, `REP ${r.reputation}`]
+            : [`ESCAPED!  +$${r.cash}`, `REP +${r.reputation}`]
+          ).join('\n');
         cardColor = busted ? '#ff6050' : '#60ff90';
         glow = busted ? 0.12 : 0;
         glowColor = flash ? 0xff2020 : 0x2040ff;

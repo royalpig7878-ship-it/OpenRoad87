@@ -32,7 +32,11 @@ const fresh = () => ({ money: 1000, reputation: 0, completedJobs: {} as Record<s
 
 console.log('--- job data ---');
 {
-  check('25 jobs: 3 per rank, 5 in Neon City and 5 rivals', JOBS.length === 25 && ['rookie', 'courier', 'driver', 'ace', 'legend'].every((c) => JOBS.filter((j) => j.chapter === c).length === 3) && JOBS.filter((j) => j.chapter === 'neon').length === 5 && JOBS.filter((j) => j.challenge.rival).length === 5);
+  // The original 25 (3 per rank, 5 in Neon City, 5 rivals), plus Milestone 2's 14 special jobs (stunt, getaway,
+  // time attack, endurance and 4 underground races).
+  const core = JOBS.filter((j) => !j.special);
+  check('25 core jobs: 3 per rank, 5 in Neon City and 5 rivals', core.length === 25 && ['rookie', 'courier', 'driver', 'ace', 'legend'].every((c) => core.filter((j) => j.chapter === c).length === 3) && core.filter((j) => j.chapter === 'neon').length === 5 && core.filter((j) => j.chapter === 'rivals').length === 5);
+  check('plus 14 special jobs, 4 of them underground', JOBS.filter((j) => j.special).length === 14 && JOBS.filter((j) => j.chapter === 'underground').length === 4);
   check('Neon City jobs all run in Neon City and open with the road', JOBS.filter((j) => j.chapter === 'neon').every((j) => j.challenge.env === 'neon' && j.minRep >= ENV_UNLOCK_REP.neon));
   check('job ids are unique', new Set(JOBS.map((j) => j.id)).size === JOBS.length);
   check('every job runs on a real road', JOBS.every((j) => ENVIRONMENTS.some((e) => e.id === j.challenge.env)));
@@ -40,8 +44,8 @@ console.log('--- job data ---');
   check('traffic levels are valid', JOBS.every((j) => j.challenge.trafficLevel in DIFFICULTY));
   check('police jobs start a pursuit', JOBS.filter((j) => j.challenge.kind === 'police_escape').every((j) => j.challenge.police?.startPursuit));
   check('reputation requirements and pay rise with tier', [1, 2, 3, 4, 5].every((t, i, a) => i === 0 || (Math.min(...JOBS.filter((j) => j.tier === t).map((j) => j.minRep)) > Math.min(...JOBS.filter((j) => j.tier === a[i - 1]).map((j) => j.minRep)) && Math.min(...JOBS.filter((j) => j.tier === t).map((j) => j.pay)) > Math.min(...JOBS.filter((j) => j.tier === a[i - 1]).map((j) => j.pay)))) || [2, 3, 4, 5].every((t) => Math.min(...JOBS.filter((j) => j.tier === t).map((j) => j.pay)) > Math.max(...JOBS.filter((j) => j.tier === t - 1).map((j) => j.pay)) * 0.99));
-  check('tier-1 jobs are open to a brand-new player', JOBS.filter((j) => j.tier === 1).every((j) => j.minRep === 0 && Object.keys(j.requirements).length === 0));
-  check('time trials get a sensible time limit', JOBS.filter((j) => j.challenge.kind === 'time_trial').every((j) => j.challenge.timeLimit > 40 && j.challenge.timeLimit < 220), JOBS.filter((j) => j.challenge.kind === 'time_trial').map((j) => j.challenge.timeLimit).join('/'));
+  check('tier-1 jobs are open to a brand-new player (underground races excepted)', JOBS.filter((j) => j.tier === 1 && j.chapter !== 'underground').every((j) => j.minRep === 0 && Object.keys(j.requirements).length === 0));
+  check('time trials get a sensible time limit (endurance runs up to 400 s)', JOBS.filter((j) => j.challenge.kind === 'time_trial').every((j) => j.challenge.timeLimit > 40 && j.challenge.timeLimit < (j.label === 'ENDURANCE' ? 400 : 220)), JOBS.filter((j) => j.challenge.kind === 'time_trial').map((j) => j.challenge.timeLimit).join('/'));
   // Every job's rules must run in the arcade engine without errors.
   let ok = true;
   for (const j of JOBS) { try { const s = new ArcadeSession(j.challenge); for (let i = 0; i < 600; i++) s.update(DT, { speedKph: 180, damage: 0, fuel: 50, nearMisses: 0, trafficHits: 0, escapes: 0, busted: false }); } catch { ok = false; } }
@@ -122,7 +126,7 @@ console.log('--- completing jobs ---');
   check('a fine can never make money negative', poor.money >= 0);
   const r = fresh(); r.reputation = 45;
   const up = completeJob(r, getJob('mail')!, result(getJob('mail')!, 'gold'));
-  check('crossing a rank threshold reports a rank-up and newly unlocked jobs', up.rankedUp && up.rankAfter === 'COURIER' && up.unlockedJobs.length === 3, `(${up.rankBefore} -> ${up.rankAfter}, ${up.unlockedJobs.length} jobs)`);
+  check('crossing a rank threshold reports a rank-up and newly unlocked jobs', up.rankedUp && up.rankAfter === 'COURIER' && up.unlockedJobs.length === 5, `(${up.rankBefore} -> ${up.rankAfter}, ${up.unlockedJobs.length} jobs)`);
   const roadUnlock = fresh(); roadUnlock.reputation = 45;
   const ru = completeJob(roadUnlock, getJob('mail')!, result(getJob('mail')!, 'gold'));
   check('crossing a road threshold reports the new road', ru.unlockedEnvs.includes('forest'));

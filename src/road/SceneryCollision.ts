@@ -30,10 +30,10 @@ const SOLID: [RegExp, number][] = [
   [/^country_windmill$/, 0.15],
   [/^country_mailbox$/, 0.3],
   [/^coastal_beach_umbrella$/, 0.06],
-  [/^(sign_|scenery_road_sign|coastal_road_sign)/, 0.15],
+  [/^(sign_|scenery_road_sign|coastal_road_sign|event_sign_)/, 0.15],
   [/_billboard$/, 0.7],
   // Buildings.
-  [/^(country_barn|country_farmhouse|desert_gas_station|night_building|night_warehouse|road_toll_booth)$/, 0.95],
+  [/^(country_barn|country_farmhouse|desert_gas_station|night_building|night_warehouse|road_toll_booth|event_bldg_[a-z]+)$/, 0.95],
   [/^synth_tower_/, 0.6],
   [/^coastal_lighthouse$/, 0.5],
 ];

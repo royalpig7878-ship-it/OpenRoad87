@@ -1,3 +1,4 @@
+import { Assists, EDGE_KEEP_FROM, NO_ASSISTS, STABILITY_BRAKE_FROM, STABILITY_FROM, STEER_ASSIST_GAIN, TireType, tireGrip } from './Assists';
 import { InputState } from '../controls/InputState';
 import { RoadEdges } from '../road/RoadLayout';
 import { VehicleSpec } from '../vehicles/VehicleSpec';
@@ -71,6 +72,8 @@ export interface DrivingState {
   brakeTemp: number;
   /** Nitro boost active this frame. */
   boosting: boolean;
+  /** An optional assist (steering or stability) helped this frame (Milestone 5). */
+  assisting: boolean;
   /** Events raised during the most recent update. */
   events: DrivingEvent[];
 }
@@ -145,6 +148,11 @@ export class DrivingModel {
   boostTime = 0;
   /** How wet the road is, 0 (dry) to 1 (storm). */
   wet = 0;
+  /** Optional assists (off by default) and the fitted tyres (stock by default). See Assists.ts. */
+  assists: Assists = { ...NO_ASSISTS };
+  tire: TireType = 'allseason';
+  /** How much of the available steering the last frame's bend needed (1 = all of it; stability assist reacts). */
+  private lastSlip = 0;
   state: DrivingState;
 
   constructor(private spec: VehicleSpec, private edges: RoadEdges, private trackLength: number, startFuel = spec.fuelCapacity, startDamage = 0) {
@@ -152,7 +160,7 @@ export class DrivingModel {
     this.state = {
       speedKph: 0, position: 0, playerX: 0, steerAngle: 0, lateralVel: 0, heading: 0, rpm: spec.idleRpm, gear: 1,
       throttle: 0, brake: 0, fuel: startFuel, damage: startDamage, surface: 'road', skidding: false,
-      shifting: false, distanceKm: 0, engineTemp: ENGINE_NORMAL_TEMP, overheated: false, engineBlown: false, brakeTemp: 0.2, boosting: false, events: [],
+      shifting: false, distanceKm: 0, engineTemp: ENGINE_NORMAL_TEMP, overheated: false, engineBlown: false, brakeTemp: 0.2, boosting: false, assisting: false, events: [],
     };
   }
 
@@ -224,6 +232,21 @@ export class DrivingModel {
   }
 
   /**
+   * Brushing the cones along a closed lane (road works): a small knock, a little speed lost, and the car is put
+   * back at the edge of the open lane (`pushX`) heading straight on.
+   */
+  applyConeHit(pushX: number): void {
+    const s = this.state;
+    this.applyImpact(Math.min(15, s.speedKph * 0.08));
+    s.speedKph *= 0.8;
+    s.playerX = pushX;
+    s.heading = 0;
+    s.lateralVel = 0;
+    s.steerAngle = 0;
+    s.events.push('scenery_hit');
+  }
+
+  /**
    * Response to hitting a traffic vehicle: damage from the closing speed, speed loss (a rear-end
    * collision drops you to the other car's pace), a shove away from it, and a 'traffic_hit' event.
    */
@@ -277,9 +300,24 @@ export class DrivingModel {
     const outOfFuel = s.fuel <= 0;
 
     // Pedals ramp rather than snap, which gives the car weight.
-    const throttleTarget = outOfFuel || s.engineBlown ? 0 : input.throttle;
+    let throttleTarget = outOfFuel || s.engineBlown ? 0 : input.throttle;
+    s.assisting = false;
+    // Stability assist: when a bend asks for nearly all the steering the car has at this speed, lift off; past
+    // it, brake gently too, until the car is slow enough to hold the bend (the driver's own braking still wins).
+    let brakeTarget = input.brake;
+    if (this.assists.stability && this.lastSlip > STABILITY_FROM) {
+      const cap = clamp(1 - (this.lastSlip - STABILITY_FROM) * 8, 0, 1);
+      if (throttleTarget > cap) {
+        throttleTarget = cap;
+        s.assisting = true;
+      }
+      if (this.lastSlip > STABILITY_BRAKE_FROM) {
+        brakeTarget = Math.max(brakeTarget, clamp((this.lastSlip - STABILITY_BRAKE_FROM) * 4, 0, 0.6));
+        s.assisting = true;
+      }
+    }
     s.throttle = approach(s.throttle, throttleTarget, dt * 5);
-    s.brake = approach(s.brake, input.brake, dt * 8);
+    s.brake = approach(s.brake, brakeTarget, dt * 8);
 
     // Gearbox.
     const gearBefore = this.transmission.gear;
@@ -300,7 +338,7 @@ export class DrivingModel {
 
     s.surface = this.surfaceAt(s.playerX);
     const wet = clamp(this.wet, 0, 1);
-    const grip = (s.surface === 'road' ? 1 : s.surface === 'shoulder' ? 0.88 : 0.55) * (1 - WET_GRIP * wet);
+    const grip = (s.surface === 'road' ? 1 : s.surface === 'shoulder' ? 0.88 : 0.55) * tireGrip(this.tire, wet, WET_GRIP);
 
     // ---- Longitudinal: engine, drag, braking, surface resistance ----
     const rpmNorm = this.transmission.rpmNorm(s.speedKph, s.throttle);
@@ -311,7 +349,7 @@ export class DrivingModel {
     const drag = 1.2 + 0.00003 * s.speedKph * s.speedKph;
     const engineBrake = s.throttle < 0.05 && s.speedKph > 0 ? 4 + 8 * clamp(rpmNorm, 0, 1) : 0;
     const fade = 1 - 0.5 * clamp((s.brakeTemp - BRAKE_FADE) / (1 - BRAKE_FADE), 0, 1);
-    const braking = spec.braking * s.brake * (0.8 + 0.2 * grip) * fade * (1 - WET_BRAKES * wet);
+    const braking = spec.braking * s.brake * (0.8 + 0.2 * grip) * fade * tireGrip(this.tire, wet, WET_BRAKES);
     let resistance = 0;
     if (s.surface === 'shoulder') resistance = 5 + s.speedKph * 0.03;
     // Grass drags hard at speed but little at a crawl, so even a damaged or overheating car can drive back to the
@@ -345,6 +383,18 @@ export class DrivingModel {
     const pull = s.damage > 40 ? ((s.damage - 40) / 60) * 0.006 * speedRef : 0;
     const straighten = HEADING_SETTLE * (1 - WET_SETTLE * wet) * Math.max(0, 1 - Math.abs(road.curve));
     s.heading += (s.steerAngle * yawPerSteer - roadTurn + pull) * dt;
+    // Steering assist: adds part of the turn a bend needs, and stops a drift toward the road edge
+    // (unless you are steering that way on purpose, for example to pull over).
+    const gain = STEER_ASSIST_GAIN[this.assists.steer];
+    if (gain > 0) {
+      s.heading += gain * roadTurn * dt;
+      const side = Math.sign(s.playerX);
+      if (Math.abs(s.playerX) > EDGE_KEEP_FROM && s.heading * side > 0 && input.steer * side < 0.2) {
+        s.heading -= s.heading * Math.min(1, gain * 15 * dt);
+        s.assisting = true;
+      }
+      if (Math.abs(roadTurn) > 1e-4) s.assisting = true;
+    }
     s.heading -= s.heading * Math.min(1, straighten * dt);
     s.heading = clamp(s.heading, -MAX_HEADING, MAX_HEADING);
     s.lateralVel = s.heading * mps;
@@ -352,6 +402,8 @@ export class DrivingModel {
 
     // Past the grip limit the bend needs more steering than the tyres can give.
     const slip = Math.abs(roadTurn) / Math.max(1e-6, yawPerSteer * (0.5 + 0.5 * spec.handling) * 1.15);
+    // For stability assist: how much of the steering you can give at this speed the bend is asking for.
+    this.lastSlip = Math.abs(roadTurn) / Math.max(1e-6, steerSens * yawPerSteer);
     s.skidding = (slip > 1 || (Math.abs(s.steerAngle) > 0.7 && speedRef > 0.7)) && s.speedKph > 40;
     if (s.skidding) s.speedKph = Math.max(0, s.speedKph - 6 * dt);
 
@@ -429,7 +481,9 @@ export class DrivingModel {
       this.strain = 0;
       s.events.push('engine_cooled');
     }
-    if (s.overheated && (redlining || floored)) this.strain += dt;
+    // Only sitting at the redline while overheated wears the engine out. Holding the pedal down in a sensible gear
+    // overheats it (limp mode) but never blows it: that was ending most long jobs (bug log 145).
+    if (s.overheated && redlining) this.strain += dt;
     else this.strain = Math.max(0, this.strain - dt * 0.5);
     if (this.strain >= BLOW_AFTER && !s.engineBlown) {
       s.engineBlown = true;

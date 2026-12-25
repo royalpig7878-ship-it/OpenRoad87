@@ -151,7 +151,8 @@ console.log('--- fair rules (difficulty) ---');
   check('finishing a delivery just in time always earns at least bronze', all.filter((c) => c.kind === 'time_trial').every((c) => {
     const s = new ArcadeSession(c);
     const kph = (c.targetM! / (c.timeLimit - 1)) * 3.6;
-    for (let t = 0; t < 400 && s.phase !== 'finished'; t += DT) s.update(DT, frame({ speedKph: kph, trafficHits: Math.floor(t / 10) }));
+    // (Stunt runs also need their near misses: one every 2 seconds here.)
+    for (let t = 0; t < c.timeLimit + 30 && s.phase !== 'finished'; t += DT) s.update(DT, frame({ speedKph: kph, trafficHits: Math.floor(t / 10), nearMisses: c.minNearMisses ? Math.floor(t / 2) : 0 }));
     return s.result!.outcome === 'complete' && s.result!.medal !== 'none';
   }));
   const esc = (at: number) => play('police_escape', 150, 400, (t, f) => { if (t > at) f.escapes = 1; }).s.result!;

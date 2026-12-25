@@ -85,7 +85,7 @@ type Cleared = CareerProfile['completedJobs'];
 /** Why a rival will not race yet, or null if they will. */
 export function rivalLock(job: JobDef, cleared: Cleared): string | null {
   const id = job.challenge.rival;
-  if (!id) return null;
+  if (!id || job.chapter !== 'rivals') return null; // underground races have their own lock (needsRival)
   const i = RIVALS.findIndex((r) => r.id === id);
   if (i > 0 && !cleared[`rival_${RIVALS[i - 1].id}`]) return `BEAT ${RIVALS[i - 1].name} FIRST`;
   const done = JOBS.filter((j) => j.tier === job.tier && !j.challenge.rival && cleared[j.id]).length;
@@ -111,7 +111,8 @@ export const isChampion = (cleared: Cleared): boolean => rivalsBeaten(cleared) =
 export type JobStatus = { state: 'available' } | { state: 'locked'; reason: string } | { state: 'blocked'; reason: string };
 
 /** Can the player start this job right now with this car? Gives the reason if not. */
-export function jobStatus(job: JobDef, rep: number, spec: VehicleSpec, damage: number, fuel = 1, cleared?: Cleared): JobStatus {
+export function jobStatus(job: JobDef, rep: number, spec: VehicleSpec, damage: number, fuel = 1, cleared?: Cleared, money = Infinity): JobStatus {
+  if (job.needsRival && cleared && !cleared[`rival_${job.needsRival}`]) return { state: 'locked', reason: `BEAT ${getRival(job.needsRival).name} FIRST` };
   if (rep < job.minRep) return { state: 'locked', reason: `NEED REPUTATION ${job.minRep}` };
   if (!isEnvUnlocked(rep, job.challenge.env)) return { state: 'locked', reason: `ROAD LOCKED (REP ${ENV_UNLOCK_REP[job.challenge.env]})` };
   const rival = cleared ? rivalLock(job, cleared) : null;
@@ -120,7 +121,19 @@ export function jobStatus(job: JobDef, rep: number, spec: VehicleSpec, damage: n
   if (failed) return { state: 'blocked', reason: `CAR NEEDS ${failed.label} ${failed.need}` };
   if (damage >= MAX_START_DAMAGE) return { state: 'blocked', reason: 'CAR TOO DAMAGED - REPAIR FIRST' };
   if (fuel < MIN_START_FUEL) return { state: 'blocked', reason: 'TANK NEARLY EMPTY - GAS UP FIRST' };
+  if (job.entryFee && money < job.entryFee) return { state: 'blocked', reason: `ENTRY FEE $${job.entryFee.toLocaleString('en-US')} - NOT ENOUGH CASH` };
   return { state: 'available' };
+}
+
+/**
+ * Underground races: takes the entry fee as the race starts. Only call it once jobStatus says the job can start, so
+ * the fee is never taken for a race you could not run. Returns the fee paid.
+ */
+export function payEntryFee(profile: { money: number }, job: JobDef): number {
+  const fee = job.entryFee ?? 0;
+  if (fee <= 0 || profile.money < fee) return 0;
+  profile.money -= fee;
+  return fee;
 }
 
 /** Cash for a result: bronze pay x medal multiplier, with a first-clear bonus and a reduced replay rate (better for rival rematches). */
@@ -163,6 +176,8 @@ export interface CareerOutcome {
   unlockedEnvs: string[];
   /** Jobs that became available because reputation rose. */
   unlockedJobs: string[];
+  /** Underground races: the entry fee that was paid at the start (already taken; shown in the results). */
+  entryFee: number;
 }
 
 /**
@@ -211,6 +226,7 @@ export function completeJob(profile: CareerProfile, job: JobDef, result: ArcadeR
     rankBefore: before.name, rankAfter: after.name, rankedUp: after.index > before.index,
     unlockedEnvs: newlyUnlockedEnvs(repBefore, profile.reputation),
     unlockedJobs: [...jobsNow].filter((id) => !jobsBefore.has(id)),
+    entryFee: job.entryFee ?? 0,
   };
 }
 

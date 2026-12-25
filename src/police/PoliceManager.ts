@@ -7,7 +7,7 @@ import { HEAT_LIMIT, POLICE_LEVELS, POLICE_TYPE, PoliceLevel, SPEED_TOLERANCE, g
 
 export type PursuitState = 'idle' | 'pursuit' | 'busted' | 'escaped';
 /** patrol = cruising in traffic, parked = sitting on the shoulder watching (a speed trap), chase/block = pursuing. */
-export type PoliceMode = 'patrol' | 'parked' | 'chase' | 'block';
+export type PoliceMode = 'patrol' | 'parked' | 'chase' | 'block' | 'roadblock';
 
 /** A police cruiser. It is a TrafficCar too, so traffic and renderers can treat it like any vehicle. */
 export interface PoliceUnit extends TrafficCar {
@@ -49,6 +49,10 @@ export interface PoliceEvents {
   /** A new cruiser joined the pursuit. */
   reinforcement: boolean;
   hits: PoliceHit[];
+  /** A roadblock was set up ahead (the scene warns you); `gap` is the open side (-1 left, 1 right). */
+  roadblock?: { z: number; gap: -1 | 1 };
+  /** You got past a roadblock. */
+  roadblockPassed?: boolean;
   result?: PursuitResult;
 }
 
@@ -94,6 +98,14 @@ const PARKED_EVERY: [number, number] = [18, 35];
 /** Pulling out from the shoulder, a cruiser accelerates this many times harder for a few seconds. */
 const LAUNCH_BOOST = 3.5;
 const LAUNCH_SECONDS = 6;
+/**
+ * Roadblocks (free drive, Interceptors and Elite Pursuit Unit only): two cruisers parked across two lanes, set up
+ * this far ahead (world units, about 600 m) so there is time to see the warning and pick the open lane. The third
+ * lane and its shoulder stay open. One at a time, every ROADBLOCK_EVERY seconds of a chase at most.
+ */
+export const ROADBLOCK_AHEAD = 97000;
+export const ROADBLOCK_EVERY: [number, number] = [40, 65];
+export const ROADBLOCK_MIN_LEVEL = 3;
 
 /**
  * Law enforcement. Police only react to what a cop can see: patrol cars cruise in traffic and speed traps sit
@@ -120,6 +132,15 @@ export class PoliceManager {
    * Before, from level 2 the cruisers were faster than the starter car and an escape was close to impossible.
    */
   playerTopKph = 0;
+  /**
+   * Roadblocks allowed (free drive only). `fair(fromZ, toZ)`: the road there is straight enough to see one in time
+   * (the scene checks the bends). Off by default, so jobs and tests are unchanged.
+   */
+  roadblocks = false;
+  fair: (fromZ: number, toZ: number) => boolean = () => true;
+  private roadblockTimer = 0;
+  /** The roadblock standing now (its z and open side), if any. */
+  roadblockAt: { z: number; gap: -1 | 1 } | null = null;
   pursuitTime = 0;
   score = 0;
   speedLimitKph = 120;
@@ -196,7 +217,7 @@ export class PoliceManager {
   /** True when no active unit is within the escape distance of the player (allocation-free). */
   private allFar(player: PlayerSample): boolean {
     for (const u of this.units) {
-      if (!u.active || u.mode === 'parked') continue;
+      if (!u.active || u.mode === 'parked' || u.mode === 'roadblock') continue;
       const r = this.rel(u.z, player.position);
       if (r >= -ESCAPE_DISTANCE && r <= ESCAPE_DISTANCE) return false;
     }
@@ -279,7 +300,7 @@ export class PoliceManager {
     else {
       this.endTimer -= dt;
       // The cruisers hang back until the end screen is done.
-      for (const u of this.activeUnits) this.moveUnit(u, dt, player, 'hold');
+      for (const u of this.activeUnits) if (u.mode !== 'roadblock') this.moveUnit(u, dt, player, 'hold');
       if (this.endTimer <= 0) this.finishEnd();
     }
 
@@ -308,6 +329,7 @@ export class PoliceManager {
         const side: -1 | 1 = dx < 0 ? -1 : 1;
         ev.hits.push({ unit: u, impactKph: Math.max(8, Math.abs(closing) + (rearEnd ? 0 : 5)), rearEnd, side, carSpeedKph: u.speedKph });
         u.hitCooldown = 1.2;
+        if (u.mode === 'roadblock') { u.prevRel = rel; continue; }
         u.x += side * 0.1;
         u.targetX = this.laneX(this.laneIndex(u.x));
         if (rearEnd) u.speedKph += Math.min(20, Math.max(0, closing) * 0.2);
@@ -325,6 +347,21 @@ export class PoliceManager {
     this.place(u, z, 0, 0, 'parked', false);
     const e = roadEdges(this.opts.lanes);
     u.x = u.targetX = side * (e.rumble + 0.3);
+  }
+
+  /**
+   * Road event: a police checkpoint at `z`, a cruiser parked on each shoulder with its lights on. They watch like
+   * speed traps (blow past them over the limit and they come after you). Returns false if no cruisers are free.
+   */
+  parkCheckpoint(z: number): boolean {
+    if (this.state !== 'idle' || !this.enabled) return false;
+    const a = this.free();
+    const b = this.units.find((u) => !u.active && u !== a);
+    if (!a || !b) return false;
+    this.park(a, z, 1);
+    this.park(b, z + 600, -1);
+    a.sirens = b.sirens = true;
+    return true;
   }
 
   /** Sends a watching cop (patrol or parked) after the player. */
@@ -417,6 +454,7 @@ export class PoliceManager {
     this.bust = this.evade = this.score = this.pursuitTime = this.evadeTime = 0;
     this.stage = 1;
     this.escalateTimer = ESCALATE_EVERY;
+    this.roadblockTimer = this.rng.range(ROADBLOCK_EVERY[0] * 0.6, ROADBLOCK_EVERY[1] * 0.6);
     this.lastResult = undefined;
     this.watched = false;
     if (patrol) this.pullOut(patrol);
@@ -450,6 +488,8 @@ export class PoliceManager {
       }
     }
 
+    this.updateRoadblock(dt, player, ev);
+
     let nearest = Infinity;
     let closeUnits = 0;
     for (const u of this.units) {
@@ -461,7 +501,7 @@ export class PoliceManager {
       } else if (rel < -9000) u.active = false;
     }
     for (const u of this.units) {
-      if (!u.active || u.mode === 'parked') continue;
+      if (!u.active || u.mode === 'parked' || u.mode === 'roadblock') continue;
       this.moveUnit(u, dt, player, 'pursue');
       const rel = this.rel(u.z, player.position);
       const dist = Math.abs(rel);
@@ -493,7 +533,7 @@ export class PoliceManager {
   /** Cruisers actually chasing (not parked on the shoulder). */
   private chaserCount(): number {
     let n = 0;
-    for (const u of this.units) if (u.active && u.mode !== 'parked') n++;
+    for (const u of this.units) if (u.active && u.mode !== 'parked' && u.mode !== 'roadblock') n++;
     return n;
   }
 
@@ -523,6 +563,7 @@ export class PoliceManager {
 
   private finishEnd(): void {
     this.units.forEach((u) => (u.active = false));
+    this.roadblockAt = null;
     this.state = 'idle';
     this.heat = 0;
     this.bust = this.evade = this.evadeTime = 0;
@@ -531,12 +572,56 @@ export class PoliceManager {
     this.parkedTimer = 20;
   }
 
+  // --------------------------------------------------------------- roadblocks
+
+  /** Sets up a roadblock ahead now and then in a high-level chase, and clears it once you are past. */
+  private updateRoadblock(dt: number, player: PlayerSample, ev: PoliceEvents): void {
+    if (this.roadblockAt) {
+      const rel = this.rel(this.roadblockAt.z, player.position);
+      if (rel < -2500 && !ev.roadblockPassed && this.units.some((u) => u.active && u.mode === 'roadblock' && u.passed === false)) {
+        ev.roadblockPassed = true;
+        for (const u of this.units) if (u.active && u.mode === 'roadblock') u.passed = true;
+      }
+      if (rel < -12000) {
+        for (const u of this.units) if (u.active && u.mode === 'roadblock') u.active = false;
+        this.roadblockAt = null;
+      }
+      return;
+    }
+    if (!this.roadblocks || this.level.id < ROADBLOCK_MIN_LEVEL) return;
+    this.roadblockTimer -= dt;
+    if (this.roadblockTimer > 0) return;
+    const a = this.free();
+    const b = this.units.find((u) => !u.active && u !== a);
+    const z = player.position + ROADBLOCK_AHEAD;
+    // Two free cruisers and a straight stretch (from 150 m before it) are needed; otherwise try again shortly.
+    if (!a || !b || !this.fair(z - 30000, z + 2000)) {
+      this.roadblockTimer = 3;
+      return;
+    }
+    const gap: -1 | 1 = this.rng.next() < 0.5 ? -1 : 1;
+    const lanes = gap > 0 ? [0, 1] : [this.opts.lanes - 2, this.opts.lanes - 1];
+    this.place(a, z, lanes[0], 0, 'roadblock', true);
+    this.place(b, z + 300, lanes[1], 0, 'roadblock', true);
+    this.roadblockAt = { z: a.z, gap };
+    this.roadblockTimer = this.rng.range(ROADBLOCK_EVERY[0], ROADBLOCK_EVERY[1]);
+    ev.roadblock = { z: a.z, gap };
+  }
+
+  /** Lanes the roadblock closes, for traffic: [lane, from z, to z]. */
+  roadblockClosures(): { lane: number; fromZ: number; toZ: number }[] {
+    const r = this.roadblockAt;
+    if (!r) return [];
+    const lanes = r.gap > 0 ? [0, 1] : [this.opts.lanes - 2, this.opts.lanes - 1];
+    return lanes.map((lane) => ({ lane, fromZ: r.z - 1500, toZ: r.z + 2000 }));
+  }
+
   // ---------------------------------------------------------------- movement
 
   /** Moves one cruiser. `intent`: patrol (cruise at the limit), pursue (chase/block), hold (stay back). */
   private moveUnit(u: PoliceUnit, dt: number, player: PlayerSample, intent: 'patrol' | 'pursue' | 'hold'): void {
     const L = this.level;
-    if (u.mode === 'parked') {
+    if (u.mode === 'parked' || u.mode === 'roadblock') {
       u.speedKph = 0;
       return;
     }

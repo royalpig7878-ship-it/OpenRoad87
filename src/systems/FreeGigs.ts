@@ -54,6 +54,8 @@ export class FreeGigs {
   /** `rank`: 0 (rookie) .. 4 (legend): better drivers get faster traps and bigger pay. */
   /** Pay multiplier (endless free drive pays more the farther you get). */
   payFactor = 1;
+  /** A one-off bonus on the next gig offered (a break at a diner: 1.5). */
+  nextBonus = 1;
 
   constructor(private rand: () => number = Math.random, private rank = 0) {
     this.wait = this.between(FIRST_WAIT);
@@ -71,7 +73,8 @@ export class FreeGigs {
     const kinds = KINDS.filter((k) => k !== this.last);
     const kind = kinds[Math.floor(this.rand() * kinds.length)];
     this.last = kind;
-    const base = { kind, reward: this.pay(kind), startM: f.distanceM };
+    const base = { kind, reward: Math.round((this.pay(kind) * this.nextBonus) / 10) * 10, startM: f.distanceM };
+    this.nextBonus = 1;
     if (kind === 'speed_trap') {
       const mph = 70 + 5 * Math.round(this.rand() * 2 + this.rank);
       return { ...base, title: 'SPEED TRAP', gateM: f.distanceM + 700, needKph: mph * 1.609344, timeLeft: 45 };
@@ -85,6 +88,18 @@ export class FreeGigs {
       return { ...base, title: 'DAREDEVIL', count, got: 0, timeLeft: 40 };
     }
     return { ...base, title: 'CLEAN DRIVING', lengthM: MILE, timeLeft: 100 };
+  }
+
+  /**
+   * A diner's special job: a delivery 1 to 1.5 miles down the road at double pay, starting now. Only when no gig is
+   * running (the scene checks).
+   */
+  offerSpecial(f: { distanceM: number }): Gig {
+    const m = Math.round((1 + this.rand() * 0.5) * MILE);
+    const reward = Math.round((this.pay('delivery') * 2 * this.nextBonus) / 10) * 10;
+    this.nextBonus = 1;
+    this.gig = { kind: 'delivery', title: 'DINER DELIVERY', reward, startM: f.distanceM, gateM: f.distanceM + m, timeLeft: Math.round(m / 28 + 15) };
+    return this.gig;
   }
 
   update(dt: number, f: GigFrame): GigEvents {

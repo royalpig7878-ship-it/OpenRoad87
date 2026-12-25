@@ -1,11 +1,14 @@
+import { PLANS, suggestedPlan } from '../economy/Presets';
 import Phaser from 'phaser';
+import { personalBest } from '../economy/Records';
 import { audio } from '../audio/AudioManager';
 import { SceneKeys, TextureKeys, Colors, FONT, MIN_TEXT } from '../core/config';
 import { CHAPTERS, Chapter, JOBS, JobDef, bonusText } from '../career/Jobs';
 import { DAILY_SWEEP, findJob, hoursLeft, todaysJobs } from '../career/Daily';
 import { RIVALS } from '../career/Rivals';
 import { makeRivalArt } from '../career/rivalArt';
-import { BONUS_PAY, ENV_UNLOCK_REP, RANKS, checkRequirements, isChampion, isEnvUnlocked, jobStatus, payFor, rankFor, rematchLevel, repFor, rivalsBeaten, streakBonus } from '../career/Career';
+import { BONUS_PAY, ENV_UNLOCK_REP, RANKS, checkRequirements, isChampion, isEnvUnlocked, jobStatus, payEntryFee, payFor, rankFor, rematchLevel, repFor, rivalsBeaten, streakBonus } from '../career/Career';
+import { saveManager } from '../save/SaveManager';
 import { getEnvironment } from '../road/environments/Environments';
 import { getProfile } from '../economy/currentProfile';
 import { effectiveSpec, fuelLevel } from '../economy/Profile';
@@ -104,13 +107,15 @@ export class CareerScene extends Phaser.Scene {
     const p = getProfile();
     const job = this.jobs[this.cursor];
     const spec = effectiveSpec(p, p.selectedVehicle);
-    const status = jobStatus(job, p.reputation, spec, p.vehicles[p.selectedVehicle]?.damage ?? 0, fuelLevel(p, p.selectedVehicle), p.completedJobs);
+    const status = jobStatus(job, p.reputation, spec, p.vehicles[p.selectedVehicle]?.damage ?? 0, fuelLevel(p, p.selectedVehicle), p.completedJobs, p.money);
     if (status.state !== 'available') {
       this.notice = status.reason;
       this.redraw();
       return;
     }
     this.starting = true;
+    // Underground: the entry fee is paid now, as the race starts (it is not given back).
+    if (payEntryFee(p, job) > 0) saveManager.requestSave();
     await startDrive(this, p.selectedVehicle, false, { jobId: job.id, envId: job.challenge.env });
   }
 
@@ -147,7 +152,7 @@ export class CareerScene extends Phaser.Scene {
     const damage = p.vehicles[car.id]?.damage ?? 0;
     const fuel = fuelLevel(p, car.id);
     const rank = rankFor(p.reputation);
-    const statusOf = (j: JobDef) => jobStatus(j, p.reputation, spec, damage, fuel, p.completedJobs);
+    const statusOf = (j: JobDef) => jobStatus(j, p.reputation, spec, damage, fuel, p.completedJobs, p.money);
     const isOpen = (j: JobDef) => statusOf(j).state !== 'locked';
 
     // Header: who you are and how far you have come.
@@ -186,12 +191,14 @@ export class CareerScene extends Phaser.Scene {
     const chapter = CHAPTERS[this.chapter];
     const accent = accentOf(chapter.id);
     const jobs = this.jobs;
+    // Longer lists get slightly shorter rows so the chapter notes still fit underneath.
+    const rowH = jobs.length > 5 ? 48 : jobs.length > 4 ? 54 : ROW_H;
     jobs.forEach((job, i) => {
-      const y = 112 + i * ROW_H;
+      const y = 112 + i * rowH;
       const sel = i === this.cursor;
       const st = statusOf(job);
       const rec = p.completedJobs[job.id];
-      const row = this.rect(16, y, 316, ROW_H - 5, sel ? 0x2a2550 : 0x14122a, 0.95, sel ? accent : 0x2a2850);
+      const row = this.rect(16, y, 316, rowH - 5, sel ? 0x2a2550 : 0x14122a, 0.95, sel ? accent : 0x2a2850);
       row.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
         if (this.cursor === i) void this.start();
         else {
@@ -210,7 +217,7 @@ export class CareerScene extends Phaser.Scene {
     });
     const cleared = jobs.filter((j) => p.completedJobs[j.id]).length;
     // Chapter notes sit right under the list (they used to float at the bottom, leaving a gap under short lists).
-    const by = 112 + jobs.length * ROW_H + 8;
+    const by = 112 + jobs.length * rowH + 8;
     this.text(24, by, chapter.blurb, 12, Colors.white, false, 300);
     this.text(24, by + 42, `${cleared} OF ${jobs.length} ${chapter.id === 'rivals' ? 'BEATEN' : 'CLEARED'}`, 12, cleared === jobs.length ? Colors.yellow : Colors.grey);
     if (chapter.id === 'daily') this.text(24, by + 64, `ALL 3: +${money(DAILY_SWEEP * (p.daily?.tier ?? 1))}   NEW JOBS IN ${hoursLeft()} H`, 12, '#60ff90');
@@ -230,10 +237,12 @@ export class CareerScene extends Phaser.Scene {
     this.text(X + 16, 170, job.blurb, 13, Colors.white, false, c.rival ? 400 : 560);
     if (c.rival && this.textures.exists(`rival_${c.rival}_back`)) this.view.add(this.add.image(X + 506, 166, `rival_${c.rival}_back`));
 
-    const rules = [`TIME ${c.timeLimit} S`, c.targetM ? fmtMiles(c.targetM, 1) : '', c.speed ? `KEEP ABOVE ${Math.round(kphToMph(c.speed.minKph))} MPH` : '', c.police ? `POLICE LEVEL ${c.police.level}` : '', `TRAFFIC ${c.trafficLevel.toUpperCase()}`, c.weather ? `WEATHER ${c.weather.toUpperCase()}` : ''].filter(Boolean).join('   ');
-    this.text(X + 16, 214, rules, 12, Colors.white);
+    const rules = [job.label ?? '', `TIME ${c.timeLimit} S`, c.targetM ? fmtMiles(c.targetM, 1) : '', c.minNearMisses ? `${c.minNearMisses} NEAR MISSES NEEDED` : '', c.speed ? `KEEP ABOVE ${Math.round(kphToMph(c.speed.minKph))} MPH` : '', c.police ? `POLICE LEVEL ${c.police.level}` : '', c.noTraffic ? 'NO TRAFFIC' : `TRAFFIC ${c.trafficLevel.toUpperCase()}`, `SUITS: ${PLANS[suggestedPlan(c)].name}`, job.entryFee ? `ENTRY $${job.entryFee.toLocaleString('en-US')}` : ''].filter(Boolean).join('   ');
+    this.text(X + 16, 214, rules, 11, Colors.white, true, 566);
     const unlocked = isEnvUnlocked(p.reputation, env.id);
-    this.text(X + 16, 234, `ROAD: ${env.name.toUpperCase()}${unlocked ? '' : `  (LOCKED - REP ${ENV_UNLOCK_REP[env.id]})`}`, 12, unlocked ? Colors.white : '#ff9a4a');
+    // The road, with the weather and time of day when a job sets them.
+    const sky = [c.weather?.toUpperCase(), c.time?.toUpperCase()].filter(Boolean).join(', ');
+    this.text(X + 16, 234, `ROAD: ${env.name.toUpperCase()}${sky ? `   (${sky})` : ''}${unlocked ? '' : `  (LOCKED - REP ${ENV_UNLOCK_REP[env.id]})`}`, 12, unlocked ? Colors.white : '#ff9a4a');
 
     // Requirements vs the current car.
     this.text(X + 16, 262, 'YOUR CAR MUST HAVE', 12, Colors.grey);
@@ -252,9 +261,15 @@ export class CareerScene extends Phaser.Scene {
     this.star(X + 316, 353, !!rec?.bonus);
     this.text(X + 330, 346, `BONUS: ${bonusText(job.bonus)}${rec?.bonus ? '  DONE' : `  +${money(Math.round((job.pay * BONUS_PAY) / 10) * 10)}`}`, 11, rec?.bonus ? '#60ff90' : Colors.yellow);
 
-    if (rec) this.text(X + 16, 380, `BEST: ${rec.medal.toUpperCase()} MEDAL  (CLEARED ${rec.count}X)`, 13, '#60ff90');
+    const pb = personalBest(p, job.id);
+    if (pb) {
+      const parts = [rec ? `BEST: ${pb.bestMedal.toUpperCase()} MEDAL` : 'NOT CLEARED YET', `${pb.bestScore.toLocaleString('en-US')} PTS`];
+      if (pb.bestTimeS != null) parts.push(`${pb.bestTimeS.toFixed(1)} S`);
+      this.text(X + 16, 376, `${parts.join('  -  ')}  (DRIVEN ${pb.runs}X)`, 12, rec ? '#60ff90' : Colors.grey);
+      if (pb.last) this.text(X + 16, 394, `LAST TRY: ${pb.last.success && pb.last.medal !== 'none' ? pb.last.medal.toUpperCase() : 'FAILED'}  ${pb.last.score.toLocaleString('en-US')} PTS  ${pb.last.timeS.toFixed(1)} S`, 11, '#c8c4d8', false);
+    }
     const msg = this.notice || (st.state === 'available' ? 'READY' : st.reason);
-    this.text(X + 16, 402, msg, 14, st.state === 'available' && !this.notice ? '#60ff90' : '#ff9a4a');
+    this.text(X + 16, 412, msg, 14, st.state === 'available' && !this.notice ? '#60ff90' : '#ff9a4a');
 
     this.button(X + 110, 456, c.rival ? 'RACE!' : 'START JOB', () => void this.start(), st.state === 'available', 0.75);
     this.button(X + 300, 456, 'GARAGE', () => this.scene.start(SceneKeys.Garage), true, 0.75);

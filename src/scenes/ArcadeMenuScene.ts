@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { personalBest } from '../economy/Records';
 import { audio } from '../audio/AudioManager';
 import { SceneKeys, TextureKeys, Colors, FONT, MIN_TEXT } from '../core/config';
 import { ARCADE_MEDAL_PAY, CHALLENGES, ChallengeDef, Medal } from '../arcade/Challenges';
@@ -128,7 +129,8 @@ export class ArcadeMenuScene extends Phaser.Scene {
       this.text(28, y + 8, c.name.toUpperCase(), 17, Colors.white);
       const best = bestScore(p, c.id);
       const bm = medalFor(c, best);
-      this.text(28, y + 31, bm !== 'none' ? `BEST: ${bm.toUpperCase()} MEDAL` : best ? 'NO MEDAL YET' : 'NOT DRIVEN YET', 12, bm !== 'none' ? Colors.yellow : Colors.grey);
+      const bt = personalBest(p, c.id)?.bestTimeS;
+      this.text(28, y + 31, (bm !== 'none' ? `BEST: ${bm.toUpperCase()} MEDAL` : best ? 'NO MEDAL YET' : 'NOT DRIVEN YET') + (bt != null ? `  ${bt.toFixed(1)} S` : ''), 12, bm !== 'none' ? Colors.yellow : Colors.grey);
       this.rect(288, y + 10, 16, 16, best >= c.medals.bronze ? parseInt(medalColor(c, best).slice(1), 16) : 0x1c1a2c, 1, 0x555566);
     });
 

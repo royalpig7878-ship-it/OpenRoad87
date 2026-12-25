@@ -27,6 +27,8 @@ export class TrafficRenderer {
   private tint = 0xffffff;
   /** One per car sprite, drawn just in front of it. */
   private blinkers: Phaser.GameObjects.Graphics[] = [];
+  /** Multiplies every car's opacity (the ghost car is drawn see-through). */
+  alphaScale = 1;
 
   constructor(
     private scene: Phaser.Scene,
@@ -75,7 +77,7 @@ export class TrafficRenderer {
       spr.setOrigin((info.bottomCentre.x + 0.5) / tw, gy / th);
       spr.setScale(k);
       spr.setPosition(Math.round(proj.x), Math.round(proj.y) + jolt);
-      spr.setAlpha(1 - 0.9 * proj.fog * proj.fog);
+      spr.setAlpha((1 - 0.9 * proj.fog * proj.fog) * this.alphaScale);
       spr.setTint(this.tint);
       spr.setDepth(this.baseDepth + 1 - proj.segmentsAhead / this.road.drawDistance);
 

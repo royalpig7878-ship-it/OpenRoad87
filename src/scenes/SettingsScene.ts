@@ -1,3 +1,5 @@
+import { STEER_ASSIST_CHOICES } from '../systems/Assists';
+import { ghostStore } from '../save/ghostStore';
 import Phaser from 'phaser';
 import { audio } from '../audio/AudioManager';
 import { SceneKeys, Colors, FONT, MIN_TEXT } from '../core/config';
@@ -14,6 +16,8 @@ interface Row {
   adjust?: (dir: -1 | 1) => void;
   /** Called by Enter / tapping an action row. */
   act?: () => void;
+  /** A plain explanation shown under the list while the row is selected. */
+  help?: string;
   danger?: boolean;
 }
 
@@ -28,7 +32,7 @@ const stepVol = (v: number, dir: -1 | 1) => Math.min(1, Math.max(0, Math.round((
  * Keyboard: Up/Down select, Left/Right change, Enter act, Esc back. Mouse/touch: tap a row, tap < > to change.
  */
 export class SettingsScene extends Phaser.Scene {
-  private mode: 'main' | 'keys' = 'main';
+  private mode: 'main' | 'keys' | 'driving' = 'main';
   private cursor = 0;
   private view!: Phaser.GameObjects.Container;
   private capturing: BindingAction | null = null;
@@ -86,7 +90,7 @@ export class SettingsScene extends Phaser.Scene {
       adjust: (d) => this.set({ [key]: stepVol(s()[key], d) } as Partial<GameSettings>, 'uiSelect'),
     });
     return [
-      { label: 'TRANSMISSION', value: () => s().transmission.toUpperCase(), adjust: () => this.set({ transmission: s().transmission === 'auto' ? 'manual' : 'auto' }) },
+      { label: 'DRIVING AND ASSISTS', value: () => '>', act: () => this.openPage('driving') },
       vol('MASTER VOLUME', 'masterVolume'),
       vol('MUSIC VOLUME', 'musicVolume'),
       vol('EFFECTS VOLUME', 'sfxVolume'),
@@ -133,8 +137,28 @@ export class SettingsScene extends Phaser.Scene {
     return rows;
   }
 
+  /** Driving page: gearbox, ghost car and the optional assists (Milestone 5). */
+  private drivingRows(): Row[] {
+    const s = () => getSettings();
+    const assistName = { off: 'OFF', light: 'LIGHT', strong: 'STRONG' } as const;
+    return [
+      { label: 'TRANSMISSION', value: () => s().transmission.toUpperCase(), adjust: () => this.set({ transmission: s().transmission === 'auto' ? 'manual' : 'auto' }), help: 'MANUAL: SHIFT WITH SHIFT/Z (OR THE TOUCH BUTTONS).' },
+      { label: 'STEERING ASSIST', help: 'HELPS YOU FOLLOW BENDS AND STOPS YOU DRIFTING OFF THE ROAD EDGE.\nYOU CAN STILL PULL ONTO THE SHOULDER ON PURPOSE. STRONG HELPS MORE.', value: () => assistName[s().steerAssist], adjust: (d) => this.set({ steerAssist: cycle(STEER_ASSIST_CHOICES, s().steerAssist, d) }) },
+      { label: 'STABILITY ASSIST', help: 'WHEN A BEND IS TOO FAST FOR THE CAR, IT LIFTS OFF THE GAS AND BRAKES\nGENTLY SO YOU HOLD THE ROAD. IT NEVER CHANGES YOUR SPEED ON STRAIGHTS.', value: () => (s().stabilityAssist ? 'ON' : 'OFF'), adjust: () => this.set({ stabilityAssist: !s().stabilityAssist }) },
+      { label: 'GHOST CAR', help: 'RACE A SEE-THROUGH COPY OF YOUR BEST RUN ON TIME TRIALS,\nCHECKPOINT RUNS AND LONG HAULS.', value: () => (s().ghosts ? 'ON' : 'OFF'), adjust: () => this.set({ ghosts: !s().ghosts }) },
+      { label: 'BACK', value: null, act: () => this.closeKeys() },
+    ];
+  }
+
   private rows(): Row[] {
-    return this.mode === 'main' ? this.mainRows() : this.keyRows();
+    return this.mode === 'main' ? this.mainRows() : this.mode === 'driving' ? this.drivingRows() : this.keyRows();
+  }
+
+  private openPage(page: 'driving'): void {
+    this.mode = page;
+    this.cursor = 0;
+    audio.sfx('uiSelect');
+    this.redraw();
   }
 
   // ------------------------------------------------------------------ actions
@@ -147,8 +171,9 @@ export class SettingsScene extends Phaser.Scene {
   }
 
   private closeKeys(): void {
+    const from = this.mode === 'driving' ? 'DRIVING AND ASSISTS' : 'KEY BINDINGS';
     this.mode = 'main';
-    this.cursor = Math.max(0, this.mainRows().findIndex((r) => r.label === 'KEY BINDINGS'));
+    this.cursor = Math.max(0, this.mainRows().findIndex((r) => r.label === from));
     this.capturing = null;
     audio.sfx('uiBack');
     this.redraw();
@@ -196,12 +221,13 @@ export class SettingsScene extends Phaser.Scene {
     }
     this.confirmReset = 0;
     saveManager.resetProgress();
+    ghostStore.clear(); // ghosts are records of your runs, so they go with your progress
     audio.sfx('uiBack');
     this.say('PROGRESS RESET');
   }
 
   private back(): void {
-    if (this.mode === 'keys') {
+    if (this.mode !== 'main') {
       this.closeKeys();
       return;
     }
@@ -282,10 +308,12 @@ export class SettingsScene extends Phaser.Scene {
 
   private redraw(): void {
     this.view.removeAll(true);
-    this.text(480, 16, this.mode === 'main' ? 'SETTINGS' : 'KEY BINDINGS', 26, Colors.yellow).setOrigin(0.5, 0);
+    this.text(480, 16, this.mode === 'main' ? 'SETTINGS' : this.mode === 'driving' ? 'DRIVING AND ASSISTS' : 'KEY BINDINGS', 26, Colors.yellow).setOrigin(0.5, 0);
 
     const rows = this.rows();
     this.cursor = Math.min(this.cursor, rows.length - 1);
+    const help = rows[this.cursor]?.help;
+    if (help) this.text(480, TOP + rows.length * ROW_H + 14, help, 13, '#c8c4d8').setOrigin(0.5, 0).setAlign('center');
     rows.forEach((row, i) => {
       const y = TOP + i * ROW_H;
       const sel = i === this.cursor;

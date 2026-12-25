@@ -23,7 +23,8 @@ export class ArcadeHud {
   private big: Phaser.GameObjects.Text;
 
   /** `pay`: the cash a medal is worth in this run. */
-  constructor(scene: Phaser.Scene, private pay: (m: Medal) => number) {
+  /** `fieldPlace`: championship races, your place right now among the five drivers. */
+  constructor(scene: Phaser.Scene, private pay: (m: Medal) => number, private fieldPlace?: (s: ArcadeSession) => number) {
     this.gfx = scene.add.graphics().setDepth(31);
     const style = { fontFamily: FONT, resolution: 2, fontSize: '20px', fontStyle: 'bold', color: Colors.white, stroke: '#000000', strokeThickness: 3 };
     this.time = scene.add.text(392, 40, '', style).setDepth(32);
@@ -41,14 +42,19 @@ export class ArcadeHud {
     const m = s.projectedMedal;
     const k = s.def.kind;
     const verb = s.phase === 'finished' ? 'EARNED' : s.def.rival ? 'WIN TO EARN' : k === 'time_trial' ? 'FINISH TO EARN' : k === 'police_escape' ? 'ESCAPE TO EARN' : k === 'survival' || k === 'high_speed' ? 'LAST TO 0:00 FOR' : 'EARNING';
-    setTextCached(this.score, m === 'none' ? 'KEEP GOING TO EARN A MEDAL' : `${verb} $${this.pay(m).toLocaleString('en-US')} ${m.toUpperCase()}`, MEDAL_COLOR[m]);
+    if (this.fieldPlace) setTextCached(this.score, `1ST PLACE PAYS $${this.pay('gold').toLocaleString('en-US')} + 25 POINTS`, Colors.yellow);
+    else setTextCached(this.score, m === 'none' ? 'KEEP GOING TO EARN A MEDAL' : `${verb} $${this.pay(m).toLocaleString('en-US')} ${m.toUpperCase()}`, MEDAL_COLOR[m]);
 
     const d = s.def;
     let goal = '';
-    if (d.rival) {
+    if (this.fieldPlace) {
+      const n = this.fieldPlace(s);
+      goal = `${n === 1 ? '1ST' : n === 2 ? '2ND' : n === 3 ? '3RD' : `${n}TH`} PLACE   FINISH ${fmtMiles(d.targetM! - s.distanceM)}`;
+    } else if (d.rival) {
       const gap = Math.round(s.distanceM - s.rivalM);
       goal = `${gap >= 0 ? '1ST' : '2ND'}  ${gap >= 0 ? '+' : '-'}${Math.round(metresToFeet(Math.abs(gap)))} FT   FINISH ${fmtMiles(d.targetM! - s.distanceM)}`;
-    } else if (d.kind === 'time_trial') goal = `FINISH ${fmtMiles(d.targetM! - s.distanceM)}`;
+    } else if (d.kind === 'time_trial' && d.minNearMisses) goal = `NEAR MISSES ${Math.min(s.nearMisses, d.minNearMisses)}/${d.minNearMisses}   FINISH ${fmtMiles(d.targetM! - s.distanceM)}`;
+    else if (d.kind === 'time_trial') goal = `${d.police ? 'GET AWAY!  ' : ''}FINISH ${fmtMiles(d.targetM! - s.distanceM)}`;
     else if (d.kind === 'checkpoint') goal = `GATES ${s.checkpoints}   NEXT ${Math.max(0, Math.round(metresToFeet((s.nextGateM ?? 0) - s.distanceM) / 10) * 10)} FT`;
     else if (d.kind === 'distance') goal = `DISTANCE ${fmtMiles(s.distanceM)}`;
     else if (d.kind === 'survival') goal = `SURVIVE   DRIVEN ${fmtMiles(s.distanceM, 1)}`;

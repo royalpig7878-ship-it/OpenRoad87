@@ -91,6 +91,8 @@ export interface TrafficStats {
  * |dx| below this (road-half-width units) is a crash. Two 1.8 m cars touch at 0.34, but from the cockpit view
  * cars you seemed to just miss still counted, so the player's crash box is narrower than the car (about 75%).
  */
+/** Traffic notices a closed lane this far ahead (world units, about 150 m) and leaves it. */
+const CLOSURE_SEE = 24000;
 export const LATERAL_HIT = 0.26;
 /** Share of the two cars' combined half-lengths that counts as a crash front to back (tighter than touching). */
 export const LENGTH_HIT = 0.72;
@@ -152,6 +154,11 @@ export class TrafficManager {
   readonly cars: TrafficCar[] = [];
   /** Other road users (e.g. police) that traffic should avoid and keep clear of. */
   extras: TrafficCar[] = [];
+  /**
+   * Closed lanes (road works, accidents, police roadblocks): [lane, from z, to z]. Cars never appear in one, slow to a
+   * stop before it if they cannot get out, and merge out of it as soon as there is a gap.
+   */
+  closures: { lane: number; fromZ: number; toZ: number }[] = [];
   readonly stats: TrafficStats = { passed: 0, nearMisses: 0, hits: 0 };
   private readonly events: TrafficEvents = { hits: [], nearMisses: [], passes: [] };
   difficulty: TrafficDifficulty;
@@ -330,6 +337,15 @@ export class TrafficManager {
     for (const o of this.cars) if (o.active && o !== c) consider(o.z, o.x, o.speedKph, this.halfLengthUnits(o));
     for (const o of this.extras) if (o.active) consider(o.z, o.x, o.speedKph, this.halfLengthUnits(o));
     consider(player.position, player.playerX, player.speedKph, (PLAYER_LENGTH_M * UNITS_PER_METRE) / 2);
+    let mustLeave = false;
+    for (const cl of this.closures) {
+      if (this.laneIndex(c.x) !== cl.lane && this.laneIndex(c.targetX) !== cl.lane) continue;
+      const toStart = this.rel(cl.fromZ, c.z);
+      if (toStart > 0 && toStart < CLOSURE_SEE) {
+        consider(cl.fromZ, this.laneX(cl.lane), 0, 0);
+        mustLeave = true;
+      }
+    }
 
     const hurry = c.hurry ?? 0;
     let target = hurry > 0 ? Math.min(c.cruiseKph + WALL_HURRY_KPH, HURRY_TOP_KPH) : hurry < 0 ? c.cruiseKph * WALL_EASE : c.cruiseKph;
@@ -361,7 +377,7 @@ export class TrafficManager {
         c.laneCooldown = Math.max(c.laneCooldown, 1.2);
       } else if (c.signalTime > SIGNAL_GIVE_UP) c.signal = 0;
     } else if (c.laneCooldown <= 0 && settled) {
-      const wantPass = blocked && c.cruiseKph > aheadSpeed + 10;
+      const wantPass = (blocked && c.cruiseKph > aheadSpeed + 10) || mustLeave;
       if (wantPass || this.rng.next() < this.difficulty.laneChangeChance * 0.5) {
         const lane = this.laneIndex(c.x);
         const options = [lane - 1, lane + 1].filter((l) => l >= 0 && l < this.opts.lanes);
@@ -391,6 +407,7 @@ export class TrafficManager {
 
   /** True if moving car `c` into lane `lane` would not cut anyone up. */
   laneClear(c: TrafficCar, lane: number, player: PlayerSample): boolean {
+    if (this.closedNear(lane, c.z, CLOSURE_SEE)) return false;
     const xl = this.laneX(lane);
     const check = (z: number, x: number, tx: number, speed: number, halfLen: number): boolean => {
       if (Math.abs(x - xl) >= 0.5 && Math.abs(tx - xl) >= 0.5) return true;
@@ -480,12 +497,24 @@ export class TrafficManager {
     return TRAFFIC_TYPES[0];
   }
 
+  /** Lane `lane` is closed at `z`, or within `before` world units ahead of it. */
+  closedNear(lane: number, z: number, before: number): boolean {
+    for (const cl of this.closures) {
+      if (cl.lane !== lane) continue;
+      const toStart = this.rel(cl.fromZ, z);
+      const toEnd = this.rel(cl.toZ, z);
+      if ((toStart > -1 && toStart < before) || (toStart <= 0 && toEnd > -1200)) return true;
+    }
+    return false;
+  }
+
   private free(): TrafficCar | undefined {
     return this.cars.find((c) => !c.active);
   }
 
   /** True if a car of `type` fits at distance `z` in `lane` without crowding another car. */
   private spawnClear(z: number, lane: number, type: TrafficType): boolean {
+    if (this.closedNear(lane, z, CLOSURE_SEE * 1.5)) return false;
     const x = this.laneX(lane);
     const clear = (o: TrafficCar): boolean => !o.active || (Math.abs(o.x - x) > 0.5 && Math.abs(o.targetX - x) > 0.5) || Math.abs(this.rel(o.z, z)) >= 3600 + (type.lengthM * UNITS_PER_METRE) / 2 + this.halfLengthUnits(o);
     return this.cars.every((o) => clear(o)) && this.extras.every((o) => clear(o)); // extras: police and rivals

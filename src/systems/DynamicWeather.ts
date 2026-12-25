@@ -46,6 +46,9 @@ const CALM_PER_SUN = 0.45;
 /** Rain, storms and fog: at most one of these per drive. */
 const isSpell = (k: WeatherKind): boolean => k !== 'clear' && k !== 'cloudy';
 
+/** The next weather is known this many seconds ahead (the drive scene warns of storms). */
+export const FORECAST_S = 12;
+
 const toward = (v: number, target: number, step: number): number => v + Math.max(-step, Math.min(step, target - v));
 
 export class DynamicWeather {
@@ -54,6 +57,8 @@ export class DynamicWeather {
   fog: number;
   gloom: number;
   private left: number;
+  /** The weather coming next, chosen FORECAST_S before the change (so a storm can be announced), else null. */
+  next: WeatherKind | null = null;
   /** Rain (or fog) has had its turn this drive: from now on it stays dry and clear-ish. */
   private hadSpell = false;
 
@@ -87,13 +92,21 @@ export class DynamicWeather {
   /** Switches to a kind of weather now (it still ramps in). */
   set(kind: WeatherKind): void {
     this.kind = kind;
+    this.next = null;
     this.left = this.duration();
+  }
+
+  /** Seconds until the weather changes (Infinity when it is set to stay). */
+  get secondsToChange(): number {
+    return this.left;
   }
 
   update(dt: number, envId: string): void {
     this.left -= dt;
+    if (this.left <= FORECAST_S && this.left > 0 && this.next === null) this.next = this.pick(envId, this.kind);
     if (this.left <= 0) {
-      this.set(this.pick(envId, this.kind));
+      this.set(this.next ?? this.pick(envId, this.kind));
+      this.next = null;
       if (isSpell(this.kind)) this.hadSpell = true;
     }
     const k = WEATHER_KINDS[this.kind];

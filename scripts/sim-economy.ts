@@ -18,6 +18,9 @@ import {
   EMERGENCY_FUEL, FUEL_PRICE_PER_LITRE, fuelLevel, gasUp, gasUpCost, setFuel,
 } from '../src/economy/Profile';
 import { jobStatus } from '../src/career/Career';
+import { compareLine, parseRecords, personalBest, recordRun } from '../src/economy/Records';
+import { addDrive, emptyStats, fmtDuration, parseStats } from '../src/economy/VehicleStats';
+import { carProfile } from '../src/vehicles/CarProfile';
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail = '') => {
@@ -252,6 +255,75 @@ console.log('--- fuel carries over between drives ---');
   check('a drive starts with the saved fuel', Math.abs(m.state.fuel - spec.fuelCapacity * 0.3) < 1e-9);
   m.setVehicle(spec, 0, 5);
   check('switching car keeps the fuel it is given', m.state.fuel === 5);
+}
+
+console.log('--- personal bests ---');
+{
+  const p = createProfile();
+  const run = (score: number, medal: 'none' | 'bronze' | 'silver' | 'gold', timeS: number, success = true) => ({ score, medal, timeS, success });
+  check('never driven: no record', personalBest(p, 'pizza') === null);
+  const c1 = recordRun(p, 'pizza', run(3000, 'silver', 62.4), true, 1);
+  check('first run: it is the record, and the screen says so', c1.before === null && compareLine(c1, run(3000, 'silver', 62.4), true).text.startsWith('FIRST RUN'));
+  const c2 = recordRun(p, 'pizza', run(2500, 'bronze', 66), true, 2);
+  const pb2 = personalBest(p, 'pizza')!;
+  check('a worse run never overwrites a better record (score, medal, time)', pb2.bestScore === 3000 && pb2.bestMedal === 'silver' && pb2.bestTimeS === 62.4 && !c2.newBestScore && !c2.newBestTime);
+  check('  ...but it is kept as the last try', pb2.last?.score === 2500 && pb2.runs === 2);
+  check('  ...and the screen compares it with the best and the last try', compareLine(c2, run(2500, 'bronze', 66), true).text === 'BEST 3,000  -  BEST TIME 62.4 S  -  LAST TIME 3,000');
+  const c3 = recordRun(p, 'pizza', run(2900, 'silver', 58.1), true, 3);
+  check('a faster finish is a new best time even with a lower score', c3.newBestTime && personalBest(p, 'pizza')!.bestTimeS === 58.1 && personalBest(p, 'pizza')!.bestScore === 3000);
+  check('  ...shown as NEW BEST TIME with the old one', compareLine(c3, run(2900, 'silver', 58.1), true).text === 'NEW BEST TIME! 58.1 S  (WAS 62.4 S)');
+  recordRun(p, 'pizza', run(9999, 'none', 30, false), true, 4);
+  const pb4 = personalBest(p, 'pizza')!;
+  check('a failed run wins no medal and sets no best time', pb4.bestMedal === 'silver' && pb4.bestTimeS === 58.1 && pb4.last?.success === false);
+  recordRun(p, 'cruise', run(4000, 'silver', 90), false, 5);
+  check('distance and other untimed runs keep no best time', personalBest(p, 'cruise')!.bestTimeS === null);
+  const old = createProfile();
+  old.completedJobs.parts = { medal: 'gold', score: 5200, count: 4 };
+  old.highScores.time_trial = [{ score: 4100, vehicle: 'vortex_gt', when: 0 }];
+  check('older saves count: cleared jobs and arcade high scores show as the best', personalBest(old, 'parts')?.bestMedal === 'gold' && personalBest(old, 'parts')?.bestScore === 5200 && personalBest(old, 'parts')?.runs === 4 && personalBest(old, 'time_trial')?.bestScore === 4100);
+  const c5 = recordRun(old, 'parts', run(4000, 'silver', 80), true, 6);
+  check('  ...and a new run is compared against them', !c5.newBestScore && !c5.newBestMedal && personalBest(old, 'parts')!.bestMedal === 'gold');
+  const round = deserializeProfile(serializeProfile(p));
+  check('records survive a save and reload', JSON.stringify(round.records) === JSON.stringify(p.records));
+  check('a save from before records loads with none (no crash)', JSON.stringify(deserializeProfile(JSON.stringify({ money: 100 })).records) === '{}');
+  const bad = parseRecords({ a: { bestScore: 'x', bestMedal: 'platinum', bestTimeS: -5, runs: 2, last: { score: 10, medal: 'gold', timeS: 3, success: true, when: 1 } }, b: 7 });
+  check('damaged records are repaired value by value', bad.a.bestScore === 0 && bad.a.bestMedal === 'none' && bad.a.bestTimeS === 0.1 && bad.a.runs === 2 && bad.a.last?.medal === 'gold' && !('b' in bad));
+}
+
+console.log('--- per-car lifetime stats ---');
+{
+  const p = createProfile();
+  check('a new save starts the car at zero', JSON.stringify(p.vehicles.vortex_gt.stats) === JSON.stringify(emptyStats()));
+  const s1 = addDrive(emptyStats(), { distanceM: 1609.344 * 2.5, seconds: 150, topKph: 200, crashes: 2, nearMisses: 7, escapes: 1, jobDone: true, raceWon: false });
+  const s2 = addDrive(s1, { distanceM: 1609.344, seconds: 60, topKph: 150, crashes: 0, nearMisses: 3, escapes: 0, jobDone: false, raceWon: true });
+  check('drives add up: miles, time, jobs, races, crashes, escapes, near misses', Math.abs(s2.miles - 3.5) < 1e-9 && s2.seconds === 210 && s2.jobs === 1 && s2.racesWon === 1 && s2.crashes === 2 && s2.escapes === 1 && s2.nearMisses === 10);
+  check('top speed keeps the highest ever (in mph)', s2.topMph === 124);
+  check('bad numbers from a drive are ignored', JSON.stringify(addDrive(s2, { distanceM: NaN, seconds: -5, topKph: Infinity, crashes: -1, nearMisses: 0, escapes: 0, jobDone: false, raceWon: false })) === JSON.stringify(s2));
+  buyVehicle(Object.assign(p, { money: 1e6 }), 'night_hawk');
+  p.vehicles.vortex_gt.stats = s2;
+  check('stats are kept per car (a new car starts at zero)', p.vehicles.night_hawk.stats?.miles === 0 && p.vehicles.vortex_gt.stats.miles === 3.5);
+  setDamage(p, 'vortex_gt', 50);
+  repair(p, 'vortex_gt');
+  buyUpgrade(p, 'vortex_gt', 'engine');
+  check('repairs and upgrades never reset them', p.vehicles.vortex_gt.stats?.jobs === 1 && p.vehicles.vortex_gt.stats?.miles === 3.5);
+  const back = deserializeProfile(serializeProfile(p));
+  check('stats survive a save and reload', JSON.stringify(back.vehicles.vortex_gt.stats) === JSON.stringify(s2));
+  const legacy = deserializeProfile(JSON.stringify({ vehicles: { vortex_gt: { upgrades: {}, damage: 10 } } }));
+  check('a car saved before stats existed loads with zeros', JSON.stringify(legacy.vehicles.vortex_gt.stats) === JSON.stringify(emptyStats()) && legacy.vehicles.vortex_gt.damage === 10);
+  check('damaged stats are repaired value by value', parseStats({ miles: 'far', jobs: 3, crashes: -2 }).jobs === 3 && parseStats({ miles: 'far' }).miles === 0 && parseStats({ crashes: -2 }).crashes === 0);
+  check('time reads plainly', fmtDuration(42) === '42s' && fmtDuration(45 * 60) === '45m' && fmtDuration(3 * 3600 + 5 * 60) === '3h 05m');
+}
+
+console.log('--- what each car is best for ---');
+{
+  const labels = ['BALANCED', 'TOP SPEED', 'ACCELERATION', 'HANDLING', 'BRAKING', 'LONG HAULS', 'DURABILITY'];
+  const all = VEHICLES.map((v) => ({ v, c: carProfile(v.id) }));
+  check('every car has a best-for label from the list', all.every(({ c }) => labels.includes(c.bestFor)), all.map(({ v, c }) => `${v.name}: ${c.bestFor}`).join(', '));
+  check('the cars are not all the same (at least 4 different labels)', new Set(all.map(({ c }) => c.bestFor)).size >= 4);
+  check('the Phantom X is the top-speed car', carProfile('phantom_x').bestFor === 'TOP SPEED');
+  check('the Thunder V8 is strong on pickup but weak on grip (its character)', carProfile('thunder_v8').strengths.includes('PICKUP') && carProfile('thunder_v8').weaknesses.includes('GRIP'));
+  check('the most expensive car still has a weak spot', carProfile('phantom_x').weaknesses.length > 0);
+  check('the starter car is balanced', carProfile('vortex_gt').bestFor === 'BALANCED');
 }
 
 console.log(failures === 0 ? '\nALL ECONOMY CHECKS PASSED' : `\n${failures} ECONOMY CHECK(S) FAILED`);

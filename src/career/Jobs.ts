@@ -3,6 +3,9 @@ import { kphToMph } from '../systems/units';
 import type { ArcadeResult } from '../arcade/ArcadeSession';
 import { getRival } from './Rivals';
 import { DifficultyName } from '../traffic/TrafficData';
+import type { WeatherKind } from '../systems/DynamicWeather';
+import type { TimeOfDay } from '../road/environments/EnvironmentTypes';
+import type { PoliceLevel } from '../police/PoliceData';
 
 /** What a car must be able to do to take a job (checked against the car with its upgrades). */
 export interface JobRequirements {
@@ -13,7 +16,7 @@ export interface JobRequirements {
   minToughness?: number;
 }
 
-export type Chapter = 'rookie' | 'courier' | 'driver' | 'ace' | 'legend' | 'neon' | 'rivals' | 'daily';
+export type Chapter = 'rookie' | 'courier' | 'driver' | 'ace' | 'legend' | 'neon' | 'rivals' | 'underground' | 'daily';
 export const CHAPTERS: { id: Chapter; name: string; blurb: string }[] = [
   { id: 'rookie', name: 'ROOKIE', blurb: 'Everybody starts somewhere.' },
   { id: 'courier', name: 'COURIER', blurb: 'Word gets around. Busier roads, better pay.' },
@@ -22,6 +25,7 @@ export const CHAPTERS: { id: Chapter; name: string; blurb: string }[] = [
   { id: 'legend', name: 'LEGEND', blurb: 'Only the very best get these calls.' },
   { id: 'neon', name: 'NEON CITY', blurb: 'The city that never sleeps pays best after dark.' },
   { id: 'rivals', name: 'RIVALS', blurb: 'Five racers stand between you and the crown.' },
+  { id: 'underground', name: 'UNDERGROUND', blurb: 'Back-road races for a cash prize. You pay to enter.' },
   { id: 'daily', name: 'DAILY', blurb: 'Three new jobs every day, with bonus pay.' },
 ];
 const TIER_CHAPTER: Chapter[] = ['rookie', 'rookie', 'courier', 'driver', 'ace', 'legend'];
@@ -54,6 +58,14 @@ export interface JobDef {
   bonus: BonusGoal;
   /** The rules the event runs under (the same engine as arcade challenges). */
   challenge: ChallengeDef;
+  /** Added with the second wave of jobs: kept out of the daily-job pool, so each day's jobs stay as they were. */
+  special?: boolean;
+  /** Underground races: paid when the race starts (never if you cannot start), and not given back. */
+  entryFee?: number;
+  /** Underground races: beat this rival in their main race first. */
+  needsRival?: string;
+  /** A short label for the job type on the board (getaway, stunt...). */
+  label?: string;
 }
 
 export const MEDAL_PAY_MULT = { none: 0, bronze: 1, silver: 1.3, gold: 1.7 } as const;
@@ -67,7 +79,7 @@ const TIER_REP = [0, 0, 50, 150, 300, 500];
 /** Average speed (m/s) a delivery's clock allows for, by traffic: busier roads are slower, so they get more time. */
 const TRIAL_PACE: Record<DifficultyName, number> = { easy: 32, normal: 32, hard: 31, extreme: 30 };
 
-interface TrialOpts { id: string; name: string; client: string; blurb: string; tier: number; env: string; km: number; traffic: DifficultyName; pay: number; req?: JobRequirements; bonus?: BonusGoal; chapter?: Chapter; minRep?: number }
+interface TrialOpts { id: string; name: string; client: string; blurb: string; tier: number; env: string; km: number; traffic: DifficultyName; pay: number; req?: JobRequirements; bonus?: BonusGoal; chapter?: Chapter; minRep?: number; pace?: number }
 
 /** A point-to-point run to a finish gate. */
 export function trial(o: TrialOpts): JobDef {
@@ -75,7 +87,7 @@ export function trial(o: TrialOpts): JobDef {
   return {
     id: o.id, name: o.name, client: o.client, blurb: o.blurb, tier: o.tier, minRep: o.minRep ?? TIER_REP[o.tier], requirements: o.req ?? {}, pay: o.pay, chapter: o.chapter ?? TIER_CHAPTER[o.tier], bonus: o.bonus ?? BONUS[o.id] ?? { kind: 'clean' },
     challenge: {
-      id: `job_${o.id}`, name: o.name, kind: 'time_trial', blurb: o.blurb, env: o.env, timeLimit: Math.round(D / (TRIAL_PACE[o.traffic] + o.tier * 0.6)) + 8, targetM: D, trafficLevel: o.traffic,
+      id: `job_${o.id}`, name: o.name, kind: 'time_trial', blurb: o.blurb, env: o.env, timeLimit: Math.round(D / (o.pace ?? TRIAL_PACE[o.traffic] + o.tier * 0.6)) + 8, targetM: D, trafficLevel: o.traffic,
       medals: { bronze: D, silver: Math.round(D * (1.3 + 0.04 * o.tier)), gold: Math.round(D * (1.7 + 0.06 * o.tier)) },
     },
   };
@@ -106,6 +118,44 @@ function race(rivalId: string, tier: number, env: string, km: number, traffic: D
   return job;
 }
 
+/** Extra rules for the second wave of jobs. */
+interface SpecialOpts { weather?: WeatherKind; time?: TimeOfDay; noTraffic?: boolean; minNearMisses?: number; police?: { level: number; tune?: Partial<PoliceLevel> }; label: string }
+
+/** Marks a job as one of the second wave and adds its conditions. */
+function special(job: JobDef, o: SpecialOpts): JobDef {
+  const c = job.challenge;
+  if (o.weather) c.weather = o.weather;
+  if (o.time) c.time = o.time;
+  if (o.noTraffic) c.noTraffic = true;
+  if (o.minNearMisses !== undefined) c.minNearMisses = o.minNearMisses;
+  if (o.police) c.police = { level: o.police.level, startPursuit: true, tune: o.police.tune };
+  return { ...job, special: true, label: o.label };
+}
+
+/** Getaway: the police are on you from the start; reach the drop-off before the clock runs out. Busted = failed. */
+const getaway = (o: TrialOpts & { level: number; tune: Partial<PoliceLevel>; time?: TimeOfDay; weather?: WeatherKind }) =>
+  special(trial({ ...o, pace: (o.pace ?? 30) }), { label: 'GETAWAY', police: { level: o.level, tune: o.tune }, time: o.time, weather: o.weather });
+
+/** Stunt run: reach the finish with enough near misses. */
+const stunt = (o: TrialOpts & { near: number; time?: TimeOfDay; weather?: WeatherKind }) =>
+  special(trial({ ...o, bonus: o.bonus ?? { kind: 'speed', kph: 200 } }), { label: 'STUNT', minNearMisses: o.near, time: o.time, weather: o.weather });
+
+/** Endurance: a long haul in hard conditions. */
+const endurance = (o: TrialOpts & { time?: TimeOfDay; weather?: WeatherKind }) =>
+  special(trial({ ...o, pace: o.pace ?? 28 }), { label: 'ENDURANCE', time: o.time, weather: o.weather });
+
+/** Time attack: an empty road in fixed conditions, so every run is comparable. Medals are for time. */
+const timeAttack = (o: TrialOpts & { time: TimeOfDay; weather: WeatherKind }) =>
+  special(trial({ ...o, pace: o.pace ?? 37 }), { label: 'TIME ATTACK', noTraffic: true, time: o.time, weather: o.weather });
+
+/** Underground: a race against a rival you have already beaten, on a different road and in different conditions, for a prize. */
+function underground(rivalId: string, o: { id: string; name: string; tier: number; env: string; km: number; traffic: DifficultyName; prize: number; fee: number; time?: TimeOfDay; weather?: WeatherKind; minRep: number }): JobDef {
+  const r = getRival(rivalId);
+  const job = trial({ id: o.id, name: o.name, client: r.name, blurb: `${r.name} races for money. Pay $${o.fee.toLocaleString('en-US')} to enter (not given back); beat ${r.name} to the line to win the prize.`, tier: o.tier, chapter: 'underground', env: o.env, km: o.km, traffic: o.traffic, pay: o.prize, bonus: { kind: 'clean' }, minRep: o.minRep });
+  job.challenge.rival = rivalId;
+  return { ...special(job, { label: 'STREET RACE', time: o.time, weather: o.weather }), entryFee: o.fee, needsRival: rivalId };
+}
+
 export const JOBS: JobDef[] = [
   // ---- Tier 1: Rookie ----
   trial({ id: 'pizza', name: 'Pizza Express', client: 'LUIGI\'S PIZZERIA', blurb: 'A hot order needs to cross the mountain before it goes cold. 1.2 miles, no excuses.', tier: 1, env: 'mountain', km: 2, traffic: 'easy', pay: 400 }),
@@ -133,6 +183,22 @@ export const JOBS: JobDef[] = [
   simple({ id: 'midnight', name: 'Midnight Rush', client: 'CLUB LASER', blurb: 'The band is stuck across town and the streets are packed. Survive 75 seconds of the worst traffic in the city.', tier: 4, chapter: 'neon', kind: 'survival', env: 'neon', time: 75, traffic: 'extreme', pay: 3800, medals: [1000, 2700, 7000] }),
   simple({ id: 'hologram', name: 'Hologram Heist', client: 'A VOICE ON THE PHONE', blurb: 'Do not ask what is in the case. Interceptors already know. Lose them under the lights.', tier: 4, chapter: 'neon', kind: 'police_escape', env: 'neon', time: 120, traffic: 'normal', pay: 4000, medals: [4500, 7800, 9200], req: { minTopSpeedKph: 245 }, extra: { police: { level: 3, startPursuit: true, tune: { topKph: 162, accel: 12, bustTime: 7 } } } }),
   simple({ id: 'gridrunner', name: 'Grid Runner', client: 'MEGACORP', blurb: 'A data chip that melts if you drop below 103 mph. Light up the grid.', tier: 5, chapter: 'neon', kind: 'high_speed', env: 'neon', time: 120, traffic: 'easy', pay: 7000, medals: [3000, 4800, 7000], req: { minTopSpeedKph: 270 }, extra: { speed: { minKph: 165, meterS: 22 } } }),
+  // ---- Second wave: new kinds of job, each changing at least two things (goal, road, traffic, weather, time, police, car) ----
+  stunt({ id: 'showoff', name: 'Show-Off Run', client: 'COUNTY FAIR', blurb: 'The fair wants a thrill: weave close past 4 cars on the way to the gate. 1.2 miles.', tier: 1, env: 'country', km: 2, traffic: 'normal', pay: 450, near: 4, time: 'sunset' }),
+  getaway({ id: 'bankrun', name: 'Bank Run Getaway', client: 'A NERVOUS MAN', blurb: 'Highway Patrol is already on you. Reach the drop-off 1.9 miles down the road. Busted = no pay.', tier: 2, env: 'country', km: 3, traffic: 'normal', pay: 1050, level: 1, tune: { topKph: 145, accel: 10, bustTime: 7 } }),
+  timeAttack({ id: 'hillclimb', name: 'Hill Climb', client: 'ALPINE RACING CLUB', blurb: 'An empty mountain road at sunset and a stopwatch. 1.9 miles. Every run is the same, so beat your best time.', tier: 2, env: 'mountain', km: 3, traffic: 'easy', pay: 950, time: 'sunset', weather: 'clear' }),
+  stunt({ id: 'daredevil', name: 'Daredevil Delivery', client: 'STUNT TV', blurb: 'The cameras want close calls on the coast road: 8 near misses before the finish. 2.5 miles.', tier: 3, env: 'coastal', km: 4, traffic: 'hard', pay: 1950, near: 8 }),
+  endurance({ id: 'stormhaul', name: 'Storm Haul', client: 'FARM SUPPLY CO.', blurb: 'Feed for the farms, through a storm. 4.3 slippery miles. A big tank and a tough car help.', tier: 3, env: 'country', km: 7, traffic: 'normal', pay: 2100, weather: 'storm', req: { minFuelCapacity: 55 } }),
+  getaway({ id: 'desertgetaway', name: 'Desert Getaway', client: 'THE BROKER', blurb: 'Interceptors at night across the desert. 3.1 miles to the border. Busted = no pay.', tier: 4, env: 'desert', km: 5, traffic: 'normal', pay: 3500, level: 3, tune: { topKph: 165, accel: 12, bustTime: 7 }, time: 'night', req: { minTopSpeedKph: 240 } }),
+  timeAttack({ id: 'coastattack', name: 'Coastal Time Attack', client: 'SPEED WEEKLY', blurb: 'An empty coast road at night. 3.1 miles flat out. Medals are for time.', tier: 4, env: 'coastal', km: 5, traffic: 'easy', pay: 3300, time: 'night', weather: 'clear', req: { minTopSpeedKph: 240 } }),
+  endurance({ id: 'ironman', name: 'Iron Man', client: 'EXPEDITION CO.', blurb: 'Six miles across the desert in fog and heavy traffic. Not fast: steady and tough.', tier: 5, env: 'desert', km: 10, traffic: 'hard', pay: 6200, weather: 'fog', req: { minFuelCapacity: 65, minToughness: 1.1 } }),
+  stunt({ id: 'needle', name: 'Thread the Needle', client: 'STUNT TV', blurb: 'Night expressway, gridlock traffic, 15 near misses by the finish. 3.1 miles. The big finale.', tier: 5, env: 'night', km: 5, traffic: 'extreme', pay: 6000, near: 15, req: { minHandling: 0.95 } }),
+  getaway({ id: 'neongetaway', name: 'Neon Getaway', client: 'A VOICE ON THE PHONE', blurb: 'Interceptors through the city in the rain. 2.8 miles to the safe house. Busted = no pay.', tier: 4, chapter: 'neon', minRep: 260, env: 'neon', km: 4.5, traffic: 'normal', pay: 4100, level: 3, tune: { topKph: 162, accel: 12, bustTime: 7 }, weather: 'rain', req: { minTopSpeedKph: 245 } }),
+  // ---- Underground: optional races for a prize, after beating that rival in the main race ----
+  underground('dusty', { id: 'ug_dusty', name: 'Back-Road Bet', tier: 1, env: 'mountain', km: 2.5, traffic: 'easy', prize: 900, fee: 200, time: 'night', minRep: 30 }),
+  underground('vinny', { id: 'ug_vinny', name: 'Foggy Forest Duel', tier: 2, env: 'forest', km: 3, traffic: 'normal', prize: 1900, fee: 450, weather: 'fog', minRep: 80 }),
+  underground('roxy', { id: 'ug_roxy', name: 'Rainy Coast Sprint', tier: 3, env: 'coastal', km: 3.5, traffic: 'normal', prize: 3500, fee: 900, weather: 'rain', minRep: 180 }),
+  underground('duke', { id: 'ug_duke', name: 'Desert Midnight', tier: 4, env: 'desert', km: 4.5, traffic: 'normal', prize: 6500, fee: 1800, time: 'night', minRep: 330 }),
   // ---- Rivals: one for each rank ----
   race('dusty', 1, 'country', 2, 'easy', 700),
   race('vinny', 2, 'forest', 2.5, 'normal', 1500),

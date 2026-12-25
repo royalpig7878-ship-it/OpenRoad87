@@ -1,4 +1,6 @@
 import Phaser from 'phaser';
+import { checkProgress, unlockedLines } from '../career/Progress';
+import { queueToasts, showToasts } from '../UI/Toasts';
 import { audio } from '../audio/AudioManager';
 import { MuteButton } from '../UI/MuteButton';
 import { startDrive } from './startDrive';
@@ -6,8 +8,10 @@ import { getProfile } from '../economy/currentProfile';
 import { saveManager } from '../save/SaveManager';
 import { getSettings, updateSettings } from '../save/Settings';
 import { fmtMiles } from '../systems/units';
-import { isEnvUnlocked, rankFor } from '../career/Career';
+import { rankFor } from '../career/Career';
+import { FreeSetup, cycleSetup, freeStartEnv, setupLabel } from '../systems/FreeSetup';
 import { ENVIRONMENTS } from '../road/environments/Environments';
+import { LESSONS, nextLesson } from '../systems/DrivingSchool';
 import { SceneKeys, TextureKeys, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, Colors, FONT, GAME_TITLE, GAME_VERSION } from '../core/config';
 
 interface MenuItem {
@@ -22,6 +26,8 @@ const ALL_ITEMS: MenuItem[] = [
   { label: 'CAREER', milestone: '', scene: SceneKeys.Career },
   { label: 'FREE DRIVE', milestone: '', scene: 'free' },
   { label: 'GARAGE', milestone: '', scene: SceneKeys.Garage },
+  { label: 'DRIVING SCHOOL', milestone: '', scene: 'school' },
+  { label: 'TROPHY ROOM', milestone: '', scene: SceneKeys.Trophy },
   { label: 'SETTINGS', milestone: '', scene: SceneKeys.Settings },
   { label: 'ROAD TEST (DEV)', milestone: '', scene: SceneKeys.RoadTest },
 ];
@@ -34,13 +40,21 @@ export class MainMenuScene extends Phaser.Scene {
   private selected = 0;
   private buttons: Phaser.GameObjects.Image[] = [];
   private lastPadDir = 0;
+  private lastPadSide = 0;
   private padAHeld = false;
   private ready = false;
   /** The free-drive choices (new or continue, then cops on or off), drawn over the menu; null when closed. */
-  private panel: { objects: Phaser.GameObjects.GameObject[]; buttons: Phaser.GameObjects.Image[]; actions: (() => void)[]; selected: number } | null = null;
+  private panel: { objects: Phaser.GameObjects.GameObject[]; buttons: Phaser.GameObjects.Image[]; actions: (() => void)[]; adjust: (((dir: 1 | -1) => void) | undefined)[]; selected: number } | null = null;
+
+  /** Back from a lesson: open the lesson list again. */
+  private openSchool = false;
 
   constructor() {
     super(SceneKeys.MainMenu);
+  }
+
+  init(data?: { school?: boolean }): void {
+    this.openSchool = !!data?.school;
   }
 
   create(): void {
@@ -59,8 +73,11 @@ export class MainMenuScene extends Phaser.Scene {
     this.add.text(cx, 60, GAME_TITLE, { fontFamily: FONT, resolution: 2, fontSize: '56px', fontStyle: 'bold', color: Colors.yellow }).setOrigin(0.5);
 
     ITEMS.forEach((item, i) => {
-      const y = 175 + i * (ITEMS.length > 5 ? 50 : 56);
+      // Seven or more items: a little closer together (and slightly slimmer buttons) so they all fit.
+      const gap = ITEMS.length > 7 ? 44 : ITEMS.length > 6 ? 46 : ITEMS.length > 5 ? 50 : 56;
+      const y = (ITEMS.length > 6 ? 160 : 175) + i * gap;
       const btn = this.add.image(cx, y, TextureKeys.ButtonNormal).setInteractive({ useHandCursor: true });
+      if (gap < 48) btn.setDisplaySize(240, gap - 4);
       this.add.text(cx, y, item.label, { fontFamily: FONT, resolution: 2, fontSize: '24px', fontStyle: 'bold', color: Colors.white }).setOrigin(0.5);
       btn.on('pointerover', () => this.select(i));
       btn.on('pointerdown', () => {
@@ -71,6 +88,13 @@ export class MainMenuScene extends Phaser.Scene {
     });
 
     const prof = getProfile();
+    // Rewards earned somewhere with no results screen (free drive, buying a car) are shown here.
+    const earned = checkProgress(prof);
+    if (earned.cash > 0) {
+      queueToasts(unlockedLines(earned));
+      saveManager.requestSave();
+    }
+    this.time.delayedCall(300, () => showToasts(this));
     const summary = '$' + prof.money.toLocaleString('en-US') + '   REP ' + prof.reputation + '   ' + rankFor(prof.reputation).name.toUpperCase();
     this.add.text(12, 12, summary, { fontFamily: FONT, resolution: 2, fontSize: '16px', fontStyle: 'bold', color: Colors.cyan, stroke: '#000000', strokeThickness: 3 });
     const notice = saveManager.lastReport.notice;
@@ -89,9 +113,16 @@ export class MainMenuScene extends Phaser.Scene {
     kb?.on('keydown-ENTER', () => this.activate());
     kb?.on('keydown-SPACE', () => this.activate());
     kb?.on('keydown-ESC', () => this.panel && this.closePanel());
+    // Setting rows on a panel (free-drive setup): left / right step through the choices.
+    kb?.on('keydown-LEFT', () => this.adjustPanel(-1));
+    kb?.on('keydown-RIGHT', () => this.adjustPanel(1));
 
     this.select(0);
     this.ready = true;
+    if (this.openSchool) {
+      this.select(ITEMS.findIndex((i) => i.scene === 'school'));
+      this.schoolMenu();
+    }
     new MuteButton(this, VIRTUAL_WIDTH - 12, 22, 20, 13, 1);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => (this.ready = false));
   }
@@ -103,6 +134,9 @@ export class MainMenuScene extends Phaser.Scene {
     const dir = pad.up || pad.leftStick.y < -0.5 ? -1 : pad.down || pad.leftStick.y > 0.5 ? 1 : 0;
     if (dir !== 0 && dir !== this.lastPadDir) this.move(dir);
     this.lastPadDir = dir;
+    const side = pad.left || pad.leftStick.x < -0.5 ? -1 : pad.right || pad.leftStick.x > 0.5 ? 1 : 0;
+    if (side !== 0 && side !== this.lastPadSide) this.adjustPanel(side);
+    this.lastPadSide = side;
     if (pad.A && !this.padAHeld) this.activate();
     this.padAHeld = pad.A;
   }
@@ -122,6 +156,13 @@ export class MainMenuScene extends Phaser.Scene {
     this.paintPanel();
   }
 
+  private adjustPanel(dir: 1 | -1): void {
+    const fn = this.panel?.adjust[this.panel.selected];
+    if (!fn) return;
+    audio.sfx('uiMove');
+    fn(dir);
+  }
+
   private paintPanel(): void {
     this.panel?.buttons.forEach((b, i) => b.setTexture(i === this.panel!.selected ? TextureKeys.ButtonSelected : TextureKeys.ButtonNormal));
   }
@@ -132,10 +173,11 @@ export class MainMenuScene extends Phaser.Scene {
   }
 
   /** Opens a choice box over the menu: a title, a line of detail, and buttons (the last one is BACK). */
-  private openPanel(title: string, detail: string, choices: { label: string; act: () => void }[], selected = 0): void {
+  private openPanel(title: string, detail: string, choices: { label: string; act: () => void; adjust?: (dir: 1 | -1) => void }[], selected = 0, gap = 56): void {
     this.closePanel();
     const cx = VIRTUAL_WIDTH / 2;
-    const h = 130 + choices.length * 56;
+    const compact = gap < 56;
+    const h = 130 + choices.length * gap;
     const top = VIRTUAL_HEIGHT / 2 - h / 2;
     const objects: Phaser.GameObjects.GameObject[] = [
       this.add.rectangle(cx, VIRTUAL_HEIGHT / 2, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, 0x000000, 0.6).setInteractive(), // blocks taps on the menu behind
@@ -144,11 +186,15 @@ export class MainMenuScene extends Phaser.Scene {
       this.add.text(cx, top + 66, detail, { fontFamily: FONT, resolution: 2, fontSize: '16px', fontStyle: 'bold', color: Colors.cyan, align: 'center' }).setOrigin(0.5),
     ];
     const buttons: Phaser.GameObjects.Image[] = [];
+    const still = { x: this.input.activePointer.x, y: this.input.activePointer.y };
     choices.forEach((c, i) => {
-      const y = top + 120 + i * 56;
+      const y = top + 120 + i * gap;
       const b = this.add.image(cx, y, TextureKeys.ButtonNormal).setInteractive({ useHandCursor: true });
-      const t = this.add.text(cx, y, c.label, { fontFamily: FONT, resolution: 2, fontSize: '22px', fontStyle: 'bold', color: Colors.white }).setOrigin(0.5);
-      b.on('pointerover', () => {
+      if (compact) b.setDisplaySize(430, gap - 6);
+      const t = this.add.text(cx, y, c.label, { fontFamily: FONT, resolution: 2, fontSize: compact ? '17px' : '22px', fontStyle: 'bold', color: Colors.white }).setOrigin(0.5);
+      b.on('pointerover', (ptr: Phaser.Input.Pointer) => {
+        // A panel redrawn under a resting mouse must not steal the keyboard's row: only a real move selects.
+        if (ptr.x === still.x && ptr.y === still.y) return;
         if (this.panel && this.panel.selected !== i) { this.panel.selected = i; this.paintPanel(); }
       });
       b.on('pointerdown', () => {
@@ -159,42 +205,74 @@ export class MainMenuScene extends Phaser.Scene {
       buttons.push(b);
       objects.push(b, t);
     });
-    this.panel = { objects, buttons, actions: choices.map((c) => c.act), selected };
+    this.panel = { objects, buttons, actions: choices.map((c) => c.act), adjust: choices.map((c) => c.adjust), selected };
     this.paintPanel();
   }
 
   /** Free drive, step 1: carry on with the saved drive, or start a new one. */
   private freeDriveMenu(): void {
     const saved = getProfile().freeDrive;
-    if (!saved) return this.copsMenu(true);
+    if (!saved) return this.setupMenu(true);
     const env = ENVIRONMENTS.find((e) => e.id === saved.envId);
     this.openPanel('FREE DRIVE', `SAVED DRIVE: AREA ${saved.stage + 1}${env ? ' - ' + env.name.toUpperCase() : ''}\n${fmtMiles(saved.distanceM, 1)} DRIVEN`, [
-      { label: 'CONTINUE', act: () => this.copsMenu(false) },
-      { label: 'NEW DRIVE', act: () => this.copsMenu(true) },
+      { label: 'CONTINUE', act: () => this.setupMenu(false) },
+      { label: 'NEW DRIVE', act: () => this.setupMenu(true) },
       { label: 'BACK', act: () => this.closePanel() },
     ]);
   }
 
-  /** Free drive, step 2: police on or off (the last choice is remembered), then go. */
-  private copsMenu(fresh: boolean): void {
-    const go = (cops: boolean) => {
-      updateSettings({ freeCops: cops });
+  /**
+   * Free drive, step 2: the sandbox setup (road, weather, time of day, traffic, police). Every road is open in
+   * free drive; the last choices are remembered. Tap a row (or ENTER) for the next choice, LEFT / RIGHT to step.
+   */
+  private setupMenu(fresh: boolean, selected = 0): void {
+    const s = getSettings();
+    const setup = s.freeSetup;
+    const set = (next: FreeSetup, row: number) => {
+      updateSettings({ freeSetup: next });
+      this.setupMenu(fresh, row);
+    };
+    const row = (i: number, kind: keyof FreeSetup, name: string) => ({
+      label: `${name}: ${setupLabel(kind, setup[kind])}`,
+      act: () => set(cycleSetup(setup, kind, 1), i),
+      adjust: (dir: 1 | -1) => set(cycleSetup(setup, kind, dir), i),
+    });
+    const cops = () => {
+      updateSettings({ freeCops: !getSettings().freeCops });
+      this.setupMenu(fresh, 5);
+    };
+    const go = () => {
       const profile = getProfile();
       if (fresh || !profile.freeDrive) {
-        // A new endless drive starts in any road you have opened up.
-        const rep = profile.reputation;
-        const roads = ENVIRONMENTS.filter((e) => isEnvUnlocked(rep, e.id));
-        profile.freeDrive = { stage: 0, distanceM: 0, envId: roads[Math.floor(Math.random() * roads.length)].id, earned: 0 };
+        profile.freeDrive = { stage: 0, distanceM: 0, envId: freeStartEnv(getSettings().freeSetup, null), earned: 0 };
         saveManager.requestSave();
       }
       this.closePanel();
-      void startDrive(this, profile.selectedVehicle, false, { free: { cops } });
+      void startDrive(this, profile.selectedVehicle, false, { free: { cops: getSettings().freeCops } });
     };
-    this.openPanel('POLICE?', fresh ? 'NEW DRIVE: IT GETS HARDER THE FARTHER YOU GO' : 'CONTINUING YOUR DRIVE', [
-      { label: 'COPS ON', act: () => go(true) },
-      { label: 'COPS OFF', act: () => go(false) },
+    this.openPanel(fresh ? 'NEW DRIVE' : 'CONTINUE DRIVE', fresh ? 'ALL 7 ROADS OPEN - IT GETS HARDER AS YOU GO' : 'CONTINUING YOUR DRIVE', [
+      row(0, 'road', 'ROAD'),
+      row(1, 'weather', 'WEATHER'),
+      row(2, 'time', 'TIME'),
+      row(3, 'traffic', 'TRAFFIC'),
+      row(4, 'events', 'ROAD EVENTS'),
+      { label: `COPS: ${s.freeCops ? 'ON' : 'OFF'}`, act: cops, adjust: () => cops() },
+      { label: 'START DRIVING', act: go },
       { label: 'BACK', act: () => (getProfile().freeDrive ? this.freeDriveMenu() : this.closePanel()) },
-    ], getSettings().freeCops ? 0 : 1);
+    ], selected, 44);
+  }
+
+  /** Driving school: the eight lessons (passed ones marked), starting on the first one not passed yet. */
+  private schoolMenu(): void {
+    const done = getProfile().school;
+    const start = (i: number) => {
+      this.closePanel();
+      void startDrive(this, 'vortex_gt', false, { school: i });
+    };
+    this.openPanel('DRIVING SCHOOL', `${done.length} OF ${LESSONS.length} PASSED - A LOANER CAR, NOTHING TO LOSE`, [
+      ...LESSONS.map((l, i) => ({ label: `${i + 1}. ${l.title}${done.includes(l.id) ? '   - PASSED' : ''}`, act: () => start(i) })),
+      { label: 'BACK', act: () => this.closePanel() },
+    ], nextLesson(done), 42);
   }
 
   private activate(): void {
@@ -206,6 +284,10 @@ export class MainMenuScene extends Phaser.Scene {
     const item = ITEMS[this.selected];
     if (item.scene === 'free') {
       this.freeDriveMenu();
+      return;
+    }
+    if (item.scene === 'school') {
+      this.schoolMenu();
       return;
     }
     if (item.scene === SceneKeys.RoadTest) {

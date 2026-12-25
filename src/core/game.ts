@@ -8,6 +8,7 @@ import { RoadTestScene } from '../scenes/RoadTestScene';
 import { GarageScene } from '../scenes/GarageScene';
 import { ArcadeMenuScene } from '../scenes/ArcadeMenuScene';
 import { ResultsScene } from '../scenes/ResultsScene';
+import { TrophyScene } from '../scenes/TrophyScene';
 import { CareerScene } from '../scenes/CareerScene';
 import { SettingsScene } from '../scenes/SettingsScene';
 import { installSmoothText } from '../UI/smoothText';
@@ -35,7 +36,7 @@ export function createGame(parent: string): Phaser.Game {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,
     },
-    scene: [BootScene, PreloadScene, MainMenuScene, PlaceholderScene, RoadTestScene, GarageScene, ArcadeMenuScene, ResultsScene, CareerScene, SettingsScene],
+    scene: [BootScene, PreloadScene, MainMenuScene, PlaceholderScene, RoadTestScene, GarageScene, ArcadeMenuScene, ResultsScene, CareerScene, SettingsScene, TrophyScene],
   });
   // Even-pixel scaling at fractional screen scales (the "pixel scaling" setting turns it off).
   const host = document.getElementById(parent);

@@ -11,6 +11,10 @@ export interface DriveOptions {
   envId?: string;
   /** Endless free drive (continues the saved drive in the profile), with or without police. */
   free?: { cops: boolean };
+  /** A driving-school lesson (index into LESSONS). */
+  school?: number;
+  /** The next race of the championship in progress. */
+  champ?: boolean;
 }
 
 /**

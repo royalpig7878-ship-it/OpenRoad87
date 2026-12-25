@@ -75,7 +75,7 @@ export function dailyJobs(s: DailyState): JobDef[] {
   const twists = shuffle(TWISTS, rng);
   const clients = shuffle(CLIENTS, rng);
   // Jobs are variations on the board's, so their goals are known to be fair. The first is an easier one.
-  const pool = shuffle(JOBS.filter((j) => !j.challenge.rival && j.tier <= s.tier), rng);
+  const pool = shuffle(JOBS.filter((j) => !j.challenge.rival && !j.special && j.tier <= s.tier), rng);
   const top = pool.filter((j) => j.tier === s.tier);
   const rest = pool.filter((j) => j.tier < s.tier).sort((a, b) => b.tier - a.tier);
   const picked: JobDef[] = [];

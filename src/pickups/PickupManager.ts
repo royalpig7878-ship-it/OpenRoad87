@@ -1,4 +1,5 @@
-import { PLAYER_LENGTH_M, UNITS_PER_METRE } from '../traffic/TrafficData';
+import type { ChallengeDef } from '../arcade/Challenges';
+import { DifficultyName, PLAYER_LENGTH_M, UNITS_PER_METRE } from '../traffic/TrafficData';
 
 export type PickupKind = 'repair' | 'fuel' | 'money' | 'boost';
 
@@ -39,6 +40,39 @@ const MAX_ACTIVE = 4;
 /** Pickup collected when its centre is within this lateral distance (road half-widths) of the car. */
 const GRAB_X = 0.3;
 
+/**
+ * How many pickups a drive gets and how helpful they are. `rate` scales how often they appear (0 = none);
+ * `helpful` scales the chance of repair kits, gas cans and nitro against plain cash.
+ */
+export interface PickupPlan {
+  rate: number;
+  helpful: number;
+}
+
+/** Free drive: the full set. */
+export const FULL_PICKUPS: PickupPlan = { rate: 1, helpful: 1 };
+/** Jobs where pickups would make the clock too easy (deliveries, high speed, police escapes): half as many. */
+export const LIMITED_RATE = 0.5;
+/** Busier (harder) roads get fewer helpful pickups. */
+export const HELPFUL_BY_TRAFFIC: Record<DifficultyName, number> = { easy: 1, normal: 0.85, hard: 0.7, extreme: 0.55 };
+
+/**
+ * Pickups for an arcade challenge or career job: none in rival races (a fair race), half as many in deliveries,
+ * high-speed and police jobs, the full rate in checkpoint, distance and survival runs; fewer helpful ones the
+ * heavier the traffic. No challenge (free drive): the full set.
+ */
+export function pickupPlanFor(def?: Pick<ChallengeDef, 'kind' | 'rival' | 'trafficLevel'>): PickupPlan {
+  if (!def) return FULL_PICKUPS;
+  if (def.rival) return { rate: 0, helpful: 0 };
+  const limited = def.kind === 'time_trial' || def.kind === 'high_speed' || def.kind === 'police_escape';
+  return { rate: limited ? LIMITED_RATE : 1, helpful: HELPFUL_BY_TRAFFIC[def.trafficLevel] ?? 1 };
+}
+
+/** Lanes are tried in random order; a lane with a car near the spawn point is skipped. */
+export type LaneBusy = (z: number, x: number) => boolean;
+/** All lanes busy: try again after this many metres. */
+const RETRY_M = 40;
+
 export interface PlayerNeeds {
   /** 0..1 */
   fuelFrac: number;
@@ -63,6 +97,11 @@ export class PickupManager {
   private lastPos: number;
   private rand: () => number;
   private spawnAheadWanted: number;
+  /** How many and how helpful (see pickupPlanFor). */
+  plan: PickupPlan = FULL_PICKUPS;
+  /** Driving school: only these kinds appear, taking turns in this order (empty: the normal mix). */
+  only: PickupKind[] = [];
+  private onlyNext = 0;
 
   constructor(private lanes: number, private trackLength: number, startPosition = 0, rand: () => number = Math.random, spawnAhead = SPAWN_AHEAD_M * UNITS_PER_METRE) {
     this.rand = rand;
@@ -88,11 +127,12 @@ export class PickupManager {
 
   /** Weighted choice: gas grows likely as the tank empties, repair as damage builds. */
   pickKind(needs: PlayerNeeds): PickupKind {
+    if (this.only.length) return this.only[this.onlyNext++ % this.only.length];
     const w: [PickupKind, number][] = [
       ['money', 4],
-      ['boost', 2.5],
-      ['fuel', 0.8 + 12 * Math.max(0, 0.6 - needs.fuelFrac)],
-      ['repair', 0.5 + needs.damage / 15],
+      ['boost', 2.5 * this.plan.helpful],
+      ['fuel', (0.8 + 12 * Math.max(0, 0.6 - needs.fuelFrac)) * this.plan.helpful],
+      ['repair', (0.5 + needs.damage / 15) * this.plan.helpful],
     ];
     const total = w.reduce((a, [, n]) => a + n, 0);
     let r = this.rand() * total;
@@ -109,7 +149,7 @@ export class PickupManager {
   }
 
   /** Advance, spawn and collect. Returns the pickups grabbed this frame. */
-  update(dt: number, player: PickupSample, needs: PlayerNeeds): Pickup[] {
+  update(dt: number, player: PickupSample, needs: PlayerNeeds, laneBusy?: LaneBusy): Pickup[] {
     const got: Pickup[] = [];
     const halfLen = (PLAYER_LENGTH_M * UNITS_PER_METRE) / 2;
     const L = this.trackLength;
@@ -128,12 +168,19 @@ export class PickupManager {
     const moved = this.ahead(this.lastPos, player.position);
     this.lastPos = player.position;
     if (moved < L / 2) this.untilNext -= moved;
-    if (this.untilNext <= 0) {
-      this.untilNext = this.spacing();
+    if (this.untilNext <= 0 && this.plan.rate > 0) {
+      this.untilNext = this.spacing() / this.plan.rate;
       if (this.items.length < MAX_ACTIVE) {
-        const lane = Math.floor(this.rand() * this.lanes);
         const z = (player.position + this.spawnAhead) % L;
-        this.items.push({ kind: this.pickKind(needs), z, x: -1 + (2 * lane + 1) / this.lanes, age: 0 });
+        // A random free lane: never drop one right on top of a car.
+        const first = Math.floor(this.rand() * this.lanes);
+        let x: number | null = null;
+        for (let i = 0; i < this.lanes && x === null; i++) {
+          const lx = -1 + (2 * ((first + i) % this.lanes) + 1) / this.lanes;
+          if (!laneBusy?.(z, lx)) x = lx;
+        }
+        if (x !== null) this.items.push({ kind: this.pickKind(needs), z, x, age: 0 });
+        else this.untilNext = RETRY_M * UNITS_PER_METRE; // every lane blocked here: try a little further on
       }
     }
     return got;

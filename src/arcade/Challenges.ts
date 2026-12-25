@@ -1,6 +1,7 @@
 import type { PoliceLevel } from '../police/PoliceData';
 import type { WeatherKind } from '../systems/DynamicWeather';
 import { DifficultyName } from '../traffic/TrafficData';
+import type { TimeOfDay } from '../road/environments/EnvironmentTypes';
 
 export type ChallengeKind = 'time_trial' | 'checkpoint' | 'distance' | 'survival' | 'high_speed' | 'police_escape';
 export type Medal = 'none' | 'bronze' | 'silver' | 'gold';
@@ -26,6 +27,17 @@ export interface ChallengeDef {
   trafficLevel: DifficultyName;
   /** Weather for the whole run (otherwise random). */
   weather?: WeatherKind;
+  /** Time of day for the whole run (otherwise the road's own). */
+  time?: TimeOfDay;
+  /** An empty road (time attack: the same conditions every run, so times can be compared fairly). */
+  noTraffic?: boolean;
+  /** Stunt runs: near misses needed by the finish, or the run fails. */
+  minNearMisses?: number;
+  /**
+   * Championship races: the rival on the road is one car of a field, so them finishing first does not end your
+   * race; your place is worked out from everyone's finishing times (see Championship).
+   */
+  field?: boolean;
   /** A rival (see Rivals) racing you to the finish: they get there first, you lose. */
   rival?: string;
   /**

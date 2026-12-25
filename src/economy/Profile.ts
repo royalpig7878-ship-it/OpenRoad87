@@ -1,9 +1,17 @@
+import { TireType, parseTire } from '../systems/Assists';
+import { SetupState, emptySetups, parseSetups } from './Presets';
+import { CockpitStyle, defaultStyle, parseStyle } from '../vehicles/CockpitStyle';
 import type { DailyState } from '../career/Daily';
 import type { Medal } from '../arcade/Challenges';
 import { VEHICLES, getVehicle } from '../vehicles/VehicleRoster';
 import { VehicleSpec } from '../vehicles/VehicleSpec';
 import { MAX_UPGRADE_LEVEL, UPGRADE_KEYS, UpgradeKey, UpgradeLevels, noUpgrades, repairCost, upgradeCost } from './UpgradeData';
 import { applyUpgrades } from './VehicleTuning';
+import { PersonalBest, parseRecords } from './Records';
+import { VehicleStats, emptyStats, parseStats } from './VehicleStats';
+import { parseSchool } from '../systems/DrivingSchool';
+import { ProgressCounters, SponsorState, emptyCounters, emptySponsors, parseAchievements, parseCounters, parseSponsors } from '../career/Progress';
+import { ChampState, emptyChamp, parseChamp } from '../career/Championship';
 
 export const PROFILE_VERSION = 1;
 export const STARTING_VEHICLE = 'vortex_gt';
@@ -19,6 +27,10 @@ export interface OwnedVehicle {
    * damage, so you gas up in the garage. A share (not litres) so a bigger tank upgrade keeps the same level.
    */
   fuel?: number;
+  /** Lifetime records for this car (missing in older saves = all zero). */
+  stats?: VehicleStats;
+  /** Fitted tyres (missing = the stock all-season tyres). Free to change in the workshop. */
+  tire?: TireType;
 }
 
 /** Everything the garage and economy need to know about the player (the save system stores this). */
@@ -57,6 +69,20 @@ export interface PlayerProfile {
   daily: DailyState | null;
   /** The endless free drive in progress (to continue it), or null. */
   freeDrive: FreeDriveState | null;
+  /** Personal bests per arcade challenge and career job (see Records.ts). */
+  records: Record<string, PersonalBest>;
+  /** Driving-school lessons passed (lesson ids; see DrivingSchool.ts). */
+  school: string[];
+  /** Achievements earned (ids), counters only they use, and sponsor contracts (see career/Progress.ts). */
+  achievements: string[];
+  counters: ProgressCounters;
+  sponsors: SponsorState;
+  /** The championship in progress, and past results (see career/Championship.ts). */
+  championship: ChampState;
+  /** Needle colour, mirror charm and dash toy (one look for every car; see vehicles/CockpitStyle.ts). */
+  cockpit: CockpitStyle;
+  /** Setup plans each car follows, and MY SETUP (see economy/Presets.ts). Plans never move money. */
+  setups: SetupState;
 }
 
 /** Where a free drive got to: how many areas in, how far, which area it was in, and the cash it has made. */
@@ -77,12 +103,20 @@ export function createProfile(): PlayerProfile {
     money: STARTING_MONEY,
     reputation: 0,
     selectedVehicle: STARTING_VEHICLE,
-    vehicles: { [STARTING_VEHICLE]: { upgrades: noUpgrades(), damage: 0, fuel: 1 } },
+    vehicles: { [STARTING_VEHICLE]: { upgrades: noUpgrades(), damage: 0, fuel: 1, stats: emptyStats() } },
     highScores: {},
     completedJobs: {},
     streak: 0,
     daily: null,
     freeDrive: null,
+    records: {},
+    school: [],
+    achievements: [],
+    counters: emptyCounters(),
+    sponsors: emptySponsors(),
+    championship: emptyChamp(),
+    cockpit: defaultStyle(),
+    setups: emptySetups(),
   };
 }
 
@@ -112,7 +146,7 @@ export function buyVehicle(p: PlayerProfile, id: string): Result {
   if (owns(p, id)) return fail('ALREADY OWNED');
   if (p.money < spec.price) return fail('NOT ENOUGH MONEY');
   p.money -= spec.price;
-  p.vehicles[id] = { upgrades: noUpgrades(), damage: 0, fuel: 1 };
+  p.vehicles[id] = { upgrades: noUpgrades(), damage: 0, fuel: 1, stats: emptyStats() };
   return OK;
 }
 
@@ -297,10 +331,10 @@ export function deserializeProfile(text: string | null | undefined): PlayerProfi
       const up = noUpgrades();
       const saved = (typeof ov.upgrades === 'object' && ov.upgrades !== null ? ov.upgrades : {}) as Record<string, unknown>;
       for (const k of UPGRADE_KEYS) up[k] = Math.floor(num(saved[k], 0, 0, MAX_UPGRADE_LEVEL));
-      vehicles[id] = { upgrades: up, damage: num(ov.damage, 0, 0, 100), fuel: num(ov.fuel, 1, 0, 1) };
+      vehicles[id] = { upgrades: up, damage: num(ov.damage, 0, 0, 100), fuel: num(ov.fuel, 1, 0, 1), stats: parseStats(ov.stats), ...(ov.tire !== undefined && parseTire(ov.tire) !== 'allseason' ? { tire: parseTire(ov.tire) } : {}) };
     }
   }
-  if (Object.keys(vehicles).length === 0) vehicles[STARTING_VEHICLE] = { upgrades: noUpgrades(), damage: 0, fuel: 1 };
+  if (Object.keys(vehicles).length === 0) vehicles[STARTING_VEHICLE] = { upgrades: noUpgrades(), damage: 0, fuel: 1, stats: emptyStats() };
   const highScores: Record<string, ScoreEntry[]> = {};
   if (typeof r.highScores === 'object' && r.highScores !== null && !Array.isArray(r.highScores)) {
     for (const [id, list] of Object.entries(r.highScores as Record<string, unknown>)) {
@@ -338,5 +372,13 @@ export function deserializeProfile(text: string | null | undefined): PlayerProfi
     streak: Math.floor(num(r.streak, 0, 0, 1e6)),
     daily: readDaily(r.daily),
     freeDrive: readFreeDrive(r.freeDrive),
+    records: parseRecords(r.records),
+    school: parseSchool(r.school),
+    achievements: parseAchievements(r.achievements),
+    counters: parseCounters(r.counters),
+    sponsors: parseSponsors(r.sponsors),
+    championship: parseChamp(r.championship),
+    cockpit: parseStyle(r.cockpit),
+    setups: parseSetups(r.setups),
   };
 }

@@ -261,6 +261,10 @@ console.log('--- engine heat and breakdowns ---');
   }
   check('automatic floored: "engine hot" after 12-20 s', hotAt > 12 && hotAt < 20, `(${hotAt.toFixed(1)} s)`);
   check('automatic floored: overheats after 20-32 s', overAt > 20 && overAt < 32, `(${overAt.toFixed(1)} s)`);
+  // Keep the pedal down for another 60 s: limp mode, but the engine survives (only redlining blows it).
+  let limp = 0;
+  for (let t = 0; t < 60; t += DT) { const s = m.update(DT, inp({ throttle: 1 }), straight); if (s.overheated) limp += DT; }
+  check('automatic floored a full extra minute: overheated (limp) but the engine does not blow', !m.state.engineBlown && limp > 5, `(limp ${limp.toFixed(0)} s, blown ${m.state.engineBlown})`);
   // Lifting off for a moment every 10 s keeps it from overheating.
   const c = new DrivingModel(t0('vortex_gt'), edges, 1e9);
   let maxT = 0;

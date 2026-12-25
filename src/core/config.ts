@@ -17,6 +17,7 @@ export const SceneKeys = {
   Results: 'ResultsScene',
   Career: 'CareerScene',
   Settings: 'SettingsScene',
+  Trophy: 'TrophyScene',
 } as const;
 
 /** Texture keys for loaded assets. */

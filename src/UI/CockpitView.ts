@@ -6,6 +6,8 @@ import { RoadPalette } from '../road/RoadTypes';
 import { SWEEP, fuelAngle, rpmAngle, smooth, speedoAngle, tempAngle, warningStates, wheelDegrees } from './gaugeMath';
 import { RearCar, RearMirror } from './RearMirror';
 import { VIRTUAL_WIDTH } from '../core/config';
+import { CockpitStyle, NEEDLE_RGB, defaultStyle } from '../vehicles/CockpitStyle';
+import { CockpitTrinkets, dashTopAt, needleTexture } from './CockpitTrinkets';
 
 interface GaugePlacement {
   kind: string;
@@ -148,8 +150,12 @@ export class CockpitView {
   private time = 0;
   private drawnCrackStage = -1;
   private loadToken = 0;
+  private trinkets?: CockpitTrinkets;
+  /** Lights while an optional assist is helping (held briefly so it does not flicker). */
+  private assistLamp?: Phaser.GameObjects.Text;
+  private assistHold = 0;
 
-  constructor(private scene: Phaser.Scene, private spec: VehicleSpec, private depth = 20) {
+  constructor(private scene: Phaser.Scene, private spec: VehicleSpec, private depth = 20, private style: CockpitStyle = defaultStyle()) {
     this.placements = scene.cache.json.get(COCKPIT_TEXTURES.placements) as Placements;
     this.build();
   }
@@ -184,10 +190,11 @@ export class CockpitView {
 
     // Gauge faces cover the resting needle baked into the dash, then live needles sit on top.
     this.needles = [];
+    const needleKey = needleTexture(scene, COCKPIT_TEXTURES.needle, this.style.needle);
     for (const g of layout.gauges) {
       this.add(scene.add.image(g.x, g.y, g.sprite).setDepth(d + 1));
       const mk = (kind: NeedleKind, len: number, start: number) => {
-        const img = scene.add.image(g.x, g.y, COCKPIT_TEXTURES.needle).setOrigin(2.5 / 52, 2.5 / 6).setCrop(0, 0, Math.min(52, len), 6).setDepth(d + 2);
+        const img = scene.add.image(g.x, g.y, needleKey).setOrigin(2.5 / 52, 2.5 / 6).setCrop(0, 0, Math.min(52, len), 6).setDepth(d + 2);
         this.add(img);
         this.needles.push({ kind, img, angle: start });
       };
@@ -216,7 +223,7 @@ export class CockpitView {
     // Spokes and hub go behind the rim, so the rim covers the ends of the spokes.
     this.spokes = this.add(scene.add.image(wheel.spokes.x, wheel.spokes.y, COCKPIT_TEXTURES.spokes(this.spec), 0).setOrigin(0, 0).setDepth(d + 4));
     this.add(scene.add.image(wheel.x, wheel.y, COCKPIT_TEXTURES.rim(this.spec)).setDepth(d + 4.5));
-    const mc = Phaser.Display.Color.HexStringToColor(layout.markerColor).color;
+    const mc = NEEDLE_RGB[this.style.needle] ?? Phaser.Display.Color.HexStringToColor(layout.markerColor).color;
     this.markerBack = this.add(scene.add.rectangle(0, 0, 10, 8, 0x050507).setDepth(d + 6));
     this.markerFront = this.add(scene.add.rectangle(0, 0, 6, 4, mc).setDepth(d + 7));
     this.wheelDeg = 0;
@@ -237,6 +244,12 @@ export class CockpitView {
       this.arrows.push(arrow);
       this.add(arrow);
     }
+
+    this.assistLamp = this.add(scene.add.text(GEAR.x + 22, GEAR.y + 15, 'ASSIST', { fontFamily: 'monospace', fontSize: '10px', fontStyle: 'bold', color: '#4cff7a', resolution: 2 }).setOrigin(0.5, 0).setDepth(d + 6).setVisible(false));
+    this.assistHold = 0;
+
+    // The driver's own touches: a charm under the mirror and a toy on the dash (see CockpitStyle).
+    this.trinkets = new CockpitTrinkets(scene, this.style, trinketPlace(scene, this.spec, P.mirror, d + 3));
   }
 
   /** Per-frame update from the driving state. */
@@ -320,6 +333,9 @@ export class CockpitView {
     });
     this.drawGear(s, f.manual);
     this.drawSideLamps(f.side, signal);
+    this.trinkets?.update(dt, s.steerAngle, s.speedKph);
+    this.assistHold = s.assisting ? 0.4 : Math.max(0, this.assistHold - dt);
+    this.assistLamp?.setVisible(this.assistHold > 0);
   }
 
   private drawSideLamps(side: CockpitFrame['side'], signal: -1 | 0 | 1): void {
@@ -431,12 +447,24 @@ export class CockpitView {
 
   destroy(): void {
     this.mirror?.destroy();
+    this.trinkets?.destroy();
+    this.trinkets = undefined;
     this.objects.forEach((o) => o.destroy());
     this.objects = [];
     this.needles = [];
     this.lamps = [];
     this.arrows = [];
   }
+}
+
+/** Where the charm hangs (left part of the mirror's lower edge) and where the toy stands (left of the dash top). */
+export const TOY_X = 128;
+export function trinketPlace(scene: Phaser.Scene, spec: VehicleSpec, mirror: { x: number; y: number; w: number; h: number }, depth: number) {
+  return {
+    charm: { x: mirror.x + 44, y: mirror.y + mirror.h - 2 },
+    toy: { x: TOY_X, y: dashTopAt(scene, COCKPIT_TEXTURES.dash(spec), TOY_X) + 3 },
+    depth,
+  };
 }
 
 // Segment layout: a b c d e f g

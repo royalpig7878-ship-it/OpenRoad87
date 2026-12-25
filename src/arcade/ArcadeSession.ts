@@ -28,7 +28,7 @@ export interface ArcadeFrame {
   rivalM?: number;
 }
 
-export type Outcome = 'complete' | 'time_up' | 'wrecked' | 'out_of_fuel' | 'engine_blown' | 'busted' | 'speed_lost' | 'escaped' | 'beaten';
+export type Outcome = 'complete' | 'time_up' | 'wrecked' | 'out_of_fuel' | 'engine_blown' | 'busted' | 'speed_lost' | 'escaped' | 'beaten' | 'short_near';
 
 export interface ScoreLine {
   label: string;
@@ -51,6 +51,8 @@ export interface ArcadeResult {
   medal: Medal;
   /** Fastest speed reached, km/h. */
   topKph?: number;
+  /** Field races: seconds the rival on the road took to finish (null if they had not finished). */
+  rivalTimeS?: number | null;
 }
 
 export interface ArcadeEvents {
@@ -89,6 +91,8 @@ export class ArcadeSession {
   timeLeft: number;
   distanceM = 0;
   rivalM = 0;
+  /** Field races: when the rival on the road crossed the finish. */
+  rivalFinishS: number | null = null;
   topKph = 0;
   checkpoints = 0;
   /** Distance (m) at which the next checkpoint or the finish gate stands. */
@@ -117,6 +121,11 @@ export class ArcadeSession {
   /** True while the player must not be able to drive (the countdown). */
   get inputLocked(): boolean {
     return this.phase === 'countdown';
+  }
+
+  /** Near misses so far this run. */
+  get nearMisses(): number {
+    return this.nearMissesNow;
   }
 
   get score(): number {
@@ -193,7 +202,9 @@ export class ArcadeSession {
     // Gates: checkpoint rush adds time and sets the next gate; the time trial finishes at its gate.
     while (this.nextGateM !== null && this.distanceM >= this.nextGateM) {
       if (this.def.kind === 'time_trial') {
-        this.finish('complete', true, ev);
+        // Stunt runs: reaching the finish is not enough without the near misses.
+        const short = this.def.minNearMisses !== undefined && this.nearMissesNow < this.def.minNearMisses;
+        this.finish(short ? 'short_near' : 'complete', !short, ev);
         return ev;
       }
       this.checkpoints++;
@@ -203,8 +214,11 @@ export class ArcadeSession {
     }
 
     if (this.def.rival && this.def.targetM !== undefined && this.rivalM >= this.def.targetM) {
-      this.finish('beaten', false, ev);
-      return ev;
+      if (!this.def.field) {
+        this.finish('beaten', false, ev);
+        return ev;
+      }
+      this.rivalFinishS ??= this.elapsed;
     }
 
     // The chase starts once the player is moving (it used to start at GO, with the cruiser already at speed).
@@ -244,15 +258,14 @@ export class ArcadeSession {
       this.finish('out_of_fuel', false, ev);
       return ev;
     }
-    if (this.def.kind === 'police_escape') {
-      if (this.escapesNow > 0) {
-        this.finish('escaped', true, ev);
-        return ev;
-      }
-      if (f.busted) {
-        this.finish('busted', false, ev);
-        return ev;
-      }
+    if (this.def.kind === 'police_escape' && this.escapesNow > 0) {
+      this.finish('escaped', true, ev);
+      return ev;
+    }
+    // Busted ends any job with police in it (getaways too, not only escapes).
+    if (this.def.police && f.busted) {
+      this.finish('busted', false, ev);
+      return ev;
     }
     if (this.def.maxTimeS !== undefined && this.elapsed >= this.def.maxTimeS) {
       this.finish('time_up', true, ev);
@@ -270,7 +283,7 @@ export class ArcadeSession {
     this.phase = 'finished';
     ev.finished = true;
     // Provisional result so the time bonus can see `success`.
-    this.result = { challengeId: this.def.id, outcome, success, score: 0, lines: [], timeS: this.elapsed, distanceM: this.distanceM, checkpoints: this.checkpoints, nearMisses: this.nearMissesNow, crashes: this.crashesNow, escapes: this.escapesNow, medal: 'none', topKph: this.topKph };
+    this.result = { challengeId: this.def.id, outcome, success, score: 0, lines: [], timeS: this.elapsed, distanceM: this.distanceM, checkpoints: this.checkpoints, nearMisses: this.nearMissesNow, crashes: this.crashesNow, escapes: this.escapesNow, medal: 'none', topKph: this.topKph, ...(this.def.field ? { rivalTimeS: this.rivalFinishS } : {}) };
     const { total, lines } = this.computeScore();
     this.result.score = Math.round(total);
     this.result.lines = lines;
